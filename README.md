@@ -29,9 +29,13 @@ painel mostra a mensagem e uma dica de como resolver.
   (teclado → mouse → outros → alvo), e repete a ação original. Uma seção
   **Reconectando** mostra a fila ao vivo (aguardando, conectando com número de
   tentativas, pareando, conectado, falhou com o erro) e permite clicar em um
-  item que falhou para tentar de novo. Endereços BLE rotacionados são
-  resolvidos pelo nome/lista de pareados. Também há a ação manual **Reiniciar
-  adaptador e reconectar** (confirmação em dois cliques ou tecla `R`).
+  item que falhou para tentar de novo. Após o reset há um scan curto e, a cada
+  tentativa, os candidatos são atualizados pelo nome entre todos os
+  dispositivos pareados/conhecidos — então endereços BLE rotacionados (como os
+  do Pebble K380s) são seguidos, com janela maior para o teclado acordar.
+  O último ciclo fica registrado em `~/.local/state/dente-azul/recovery.log`.
+  Também há a ação manual **Reiniciar adaptador e reconectar** (confirmação em
+  dois cliques ou tecla `R`).
 - **i18n**: inglês, português (pt e pt-BR), seguindo o idioma do Omarchy.
 
 ## Instalação

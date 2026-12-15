@@ -1,6 +1,8 @@
 import contextlib
 import io
 import json
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -67,12 +69,23 @@ class IconAndOrderTests(unittest.TestCase):
 
     def test_candidate_addresses_finds_rotated_ble_address(self):
         device = {"address": "D4:B3:35:93:E2:78", "label": "Pebble K380s"}
-        with mock.patch.object(recover, "paired_devices", return_value=[
-            {"address": "D4:B3:35:93:E2:79", "label": "Pebble K380s"},
+        paired = [{"address": "D4:B3:35:93:E2:79", "label": "Pebble K380s"}]
+        known = [
+            {"address": "D4:B3:35:93:E2:7A", "label": "Pebble K380s"},
             {"address": "D7:B9:98:0F:8C:CC", "label": "Pebble M350s"},
-        ]):
+        ]
+        with mock.patch.object(recover, "paired_devices", return_value=paired), \
+             mock.patch.object(recover, "known_devices", return_value=known):
             addresses = recover.candidate_addresses(device)
-        self.assertEqual(addresses, ["D4:B3:35:93:E2:78", "D4:B3:35:93:E2:79"])
+        self.assertEqual(addresses, [
+            "D4:B3:35:93:E2:78",
+            "D4:B3:35:93:E2:79",
+            "D4:B3:35:93:E2:7A",
+        ])
+
+    def test_reconnect_timeout_prefers_keyboard(self):
+        self.assertEqual(recover.reconnect_timeout_for({"icon": "keyboard"}), recover.KEYBOARD_TIMEOUT)
+        self.assertEqual(recover.reconnect_timeout_for({"icon": "mouse"}), recover.RECONNECT_TIMEOUT)
 
 
 class PowerCycleTests(unittest.TestCase):
@@ -178,11 +191,14 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(result["attempts"], 1)
 
     def test_reconnect_device_follows_rotated_address(self):
-        new = "D4:B3:35:93:E2:79"
+        new = "D4:B3:35:93:E2:7A"
+        paired_line = "Device D4:B3:35:93:E2:79 Pebble K380s\n"
 
         def fake_bt(*args, timeout=12):
             if args[:2] == ("devices", "Paired"):
-                return mock.Mock(returncode=0, stdout="Device D4:B3:35:93:E2:79 Pebble K380s\n", stderr="")
+                return mock.Mock(returncode=0, stdout=paired_line, stderr="")
+            if args == ("devices",):
+                return mock.Mock(returncode=0, stdout=paired_line + "Device D4:B3:35:93:E2:7A Pebble K380s\n", stderr="")
             if "connect" in args:
                 if args[-1] == new:
                     return mock.Mock(returncode=0, stdout="Connection successful", stderr="")
@@ -201,13 +217,15 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(result["address"], new)
         self.assertEqual(attempts, [
             ("D4:B3:35:93:E2:78", 1),
-            ("D4:B3:35:93:E2:79", 1),
+            ("D4:B3:35:93:E2:79", 2),
+            ("D4:B3:35:93:E2:7A", 3),
         ])
 
     def test_reconnect_device_times_out(self):
         with mock.patch.object(recover, "is_connected", return_value=False), \
              mock.patch.object(recover, "bluetoothctl", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
-             mock.patch.object(recover, "paired_devices", return_value=[]):
+             mock.patch.object(recover, "paired_devices", return_value=[]), \
+             mock.patch.object(recover, "known_devices", return_value=[]):
             result = recover.reconnect_device({"address": "AA:BB:CC:DD:EE:01", "label": "Fone"}, timeout=0)
         self.assertFalse(result["connected"])
         self.assertIn("timed out", result["error"])
@@ -249,6 +267,7 @@ class RecoverFlowTests(unittest.TestCase):
              mock.patch.object(recover, "device_icon", side_effect=lambda addr: icons.get(addr, "bluetooth")), \
              mock.patch.object(recover, "device_label", return_value="Kuba Mali 2"), \
              mock.patch.object(recover, "power_cycle", return_value=(True, "")), \
+             mock.patch.object(recover, "scan"), \
              mock.patch.object(recover, "reconnect_device", side_effect=fake_reconnect), \
              mock.patch.object(recover, "perform_target", side_effect=fake_target):
             result = recover.recover("34:8e:1c:23:89:d8", "pair", emit=events.append)
@@ -284,6 +303,7 @@ class RecoverFlowTests(unittest.TestCase):
         with mock.patch.object(recover, "connected_devices", return_value=snapshot), \
              mock.patch.object(recover, "device_icon", return_value="mouse"), \
              mock.patch.object(recover, "power_cycle", return_value=(True, "")), \
+             mock.patch.object(recover, "scan"), \
              mock.patch.object(recover, "reconnect_device", return_value={
                  "address": "AA:BB:CC:DD:EE:01",
                  "label": "Mouse",
@@ -354,7 +374,9 @@ class MainTests(unittest.TestCase):
             return events[-1]
 
         buf = io.StringIO()
-        with mock.patch.object(recover, "recover", side_effect=fake_recover), contextlib.redirect_stdout(buf):
+        with tempfile.TemporaryDirectory() as state_dir, \
+             mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}), \
+             mock.patch.object(recover, "recover", side_effect=fake_recover), contextlib.redirect_stdout(buf):
             code = recover.main([])
         self.assertEqual(code, 0)
         lines = [json.loads(line) for line in buf.getvalue().splitlines()]
@@ -363,7 +385,9 @@ class MainTests(unittest.TestCase):
 
     def test_main_retry_flags_dispatch_to_retry_helpers(self):
         buf = io.StringIO()
-        with mock.patch.object(recover, "retry_target", return_value={"ok": True}) as retry_target, \
+        with tempfile.TemporaryDirectory() as state_dir, \
+             mock.patch.dict(os.environ, {"XDG_STATE_HOME": state_dir}), \
+             mock.patch.object(recover, "retry_target", return_value={"ok": True}) as retry_target, \
              contextlib.redirect_stdout(buf):
             code = recover.main(["--retry-kind", "target", "--address", "34:8E:1C:23:89:D8", "--action", "pair", "--label", "Kuba"])
         self.assertEqual(code, 0)

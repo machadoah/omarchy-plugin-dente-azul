@@ -23,9 +23,11 @@ import time
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 DEVICE_RE = re.compile(r"^Device\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\s*(.*)$")
 
-RECONNECT_TIMEOUT = 20.0
-CONNECT_ATTEMPT_TIMEOUT = 6.0
+RECONNECT_TIMEOUT = 15.0
+KEYBOARD_TIMEOUT = 25.0
+CONNECT_ATTEMPT_TIMEOUT = 10.0
 TARGET_TIMEOUT = 45.0
+MAX_RECONNECT_CANDIDATES = 8
 ICON_NAMES = ("keyboard", "mouse", "headphones", "bluetooth")
 
 
@@ -116,6 +118,11 @@ def connected_devices():
 
 def paired_devices():
     proc = bluetoothctl("devices", "Paired", timeout=8)
+    return parse_connected((proc.stdout or "") + "\n" + (proc.stderr or ""))
+
+
+def known_devices():
+    proc = bluetoothctl("devices", timeout=8)
     return parse_connected((proc.stdout or "") + "\n" + (proc.stderr or ""))
 
 
@@ -221,16 +228,32 @@ def candidate_addresses(device):
     addresses = [base] if base else []
     label = (device.get("label") or "").strip().lower()
     if label:
-        for candidate in paired_devices():
-            address = candidate["address"].upper()
-            if address not in addresses and candidate["label"].strip().lower() == label:
-                addresses.append(address)
+        # BLE peripherals such as the Logitech Pebble can come back under a
+        # rotated address; look up every paired or known device sharing this
+        # label and try those too.
+        for group in (paired_devices(), known_devices()):
+            for candidate in group:
+                address = candidate["address"].upper()
+                if address in addresses:
+                    continue
+                if candidate["label"].strip().lower() == label:
+                    addresses.append(address)
+                if len(addresses) >= MAX_RECONNECT_CANDIDATES:
+                    return addresses
     return addresses
 
 
-def reconnect_device(device, timeout=RECONNECT_TIMEOUT, on_attempt=None):
+def reconnect_timeout_for(device):
+    if device.get("icon") == "keyboard":
+        return KEYBOARD_TIMEOUT
+    return RECONNECT_TIMEOUT
+
+
+def reconnect_device(device, timeout=None, on_attempt=None):
     base_address = str(device.get("address", "")).upper()
     label = device.get("label") or base_address
+    if timeout is None:
+        timeout = reconnect_timeout_for(device)
     deadline = time.monotonic() + timeout
     attempts = 0
     last_error = ""
@@ -246,28 +269,30 @@ def reconnect_device(device, timeout=RECONNECT_TIMEOUT, on_attempt=None):
                     "attempts": attempts,
                     "error": "",
                 }
+        # Refresh on every pass: after an adapter reset BlueZ may load the
+        # paired list asynchronously, and a rotated BLE address can appear after
+        # the first pass.
+        refreshed = candidate_addresses(device)
+        if refreshed:
+            candidates = refreshed
+        address = candidates[attempts % len(candidates)]
         attempts += 1
-        if attempts > 1 and attempts % 3 == 1:
-            refreshed = candidate_addresses(device)
-            if refreshed:
-                candidates = refreshed
-        for address in candidates:
-            if on_attempt is not None:
-                on_attempt(address, attempts)
-            proc = bluetoothctl("--timeout", str(int(CONNECT_ATTEMPT_TIMEOUT)), "connect", address, timeout=CONNECT_ATTEMPT_TIMEOUT + 6)
-            out = output_of(proc)
-            if "Connection successful" in out or is_connected(address):
-                return {
-                    "address": address,
-                    "label": label,
-                    "connected": True,
-                    "attempts": attempts,
-                    "error": "",
-                }
-            message = error_message((proc.stdout or "") + "\n" + (proc.stderr or ""))
-            if message:
-                last_error = message
-        time.sleep(1.0)
+        if on_attempt is not None:
+            on_attempt(address, attempts)
+        proc = bluetoothctl("--timeout", str(int(CONNECT_ATTEMPT_TIMEOUT)), "connect", address, timeout=CONNECT_ATTEMPT_TIMEOUT + 6)
+        out = output_of(proc)
+        if "Connection successful" in out or is_connected(address):
+            return {
+                "address": address,
+                "label": label,
+                "connected": True,
+                "attempts": attempts,
+                "error": "",
+            }
+        message = error_message((proc.stdout or "") + "\n" + (proc.stderr or ""))
+        if message:
+            last_error = message
+        time.sleep(0.8)
 
     return {
         "address": candidates[0] if candidates else base_address,
@@ -363,6 +388,11 @@ def recover(target_address="", target_action="", emit=None):
         emit_event(emit, {"event": "done", **result})
         return result
 
+    # A brief scan after the reset lets BlueZ refresh device objects and
+    # rotated BLE addresses before the queue starts connecting.
+    if any(item["kind"] == "reconnect" for item in items):
+        scan(3)
+
     for item in items:
         if item["kind"] == "target":
             item_event(item, "pairing" if item["action"] == "pair" else "connecting")
@@ -398,7 +428,7 @@ def _emit_done(emit, result):
     emit_event(emit, event)
 
 
-def retry_reconnect(address, label="", item_id="", timeout=RECONNECT_TIMEOUT, emit=None):
+def retry_reconnect(address, label="", item_id="", timeout=None, emit=None):
     address = str(address or "").upper()
     item_id = item_id or ("reconnect:" + address)
     label = label or device_label(address)
@@ -481,11 +511,26 @@ def main(argv=None):
     parser.add_argument("--address", default="")
     parser.add_argument("--label", default="")
     parser.add_argument("--id", default="")
-    parser.add_argument("--timeout", type=float, default=RECONNECT_TIMEOUT)
+    parser.add_argument("--timeout", type=float, default=None)
     args = parser.parse_args(argv)
 
+    log_handle = None
+    try:
+        state_dir = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "dente-azul")
+        os.makedirs(state_dir, exist_ok=True)
+        log_handle = open(os.path.join(state_dir, "recovery.log"), "w", encoding="utf-8")
+    except OSError:
+        log_handle = None
+
     def emit(event):
-        print(json.dumps(event, ensure_ascii=False), flush=True)
+        line = json.dumps(event, ensure_ascii=False)
+        print(line, flush=True)
+        if log_handle is not None:
+            try:
+                log_handle.write(line + "\n")
+                log_handle.flush()
+            except OSError:
+                pass
 
     if args.retry_kind == "reconnect":
         if not args.address:
@@ -498,6 +543,11 @@ def main(argv=None):
     else:
         target = args.target if args.action else ""
         result = recover(target, args.action if target else "", emit=emit)
+    if log_handle is not None:
+        try:
+            log_handle.close()
+        except OSError:
+            pass
     return 0 if result["ok"] else 1
 
 
