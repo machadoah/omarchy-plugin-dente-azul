@@ -75,5 +75,21 @@
   "verb.recover": "restart Bluetooth",
   "reset.action": "Restart adapter & reconnect",
   "reset.confirm": "Press again to restart Bluetooth. Connected devices will briefly disconnect and then reconnect.",
-  "footer.version": "Version %1"
+  "footer.version": "Version %1",
+  "section.recovering": "Reconnecting",
+  "queue.queued": "Waiting…",
+  "queue.connecting": "Connecting…",
+  "queue.connectingAttempt": "Connecting… (attempt %1)",
+  "queue.pairing": "Pairing…",
+  "queue.done": "Connected",
+  "queue.failed": "Failed",
+  "queue.failedWith": "Failed: %1",
+  "queue.retry": "Try again",
+  "queue.retryTooltip": "Try connecting this device again",
+  "recover.restarting": "Restarting adapter…",
+  "recover.poweringOn": "Powering Bluetooth back on…",
+  "recover.retrying": "Trying again…",
+  "recover.retryingTarget": "Trying again…",
+  "recover.retryDone": "Reconnected: %1",
+  "verb.reconnect": "reconnect"
 }

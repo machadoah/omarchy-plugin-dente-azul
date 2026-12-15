@@ -222,11 +222,75 @@ function parseRecoveryResult(raw) {
   return {
     ok: data.ok === true,
     reset: data.reset === true,
+    retry: data.retry === true,
     error: cleanError(data.error || ""),
     reconnected: recoveryEntries(data.reconnected),
     failed: recoveryEntries(data.failed),
     target: target
   }
+}
+
+function sanitizeRecoveryItem(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null
+  var id = String(item.id || "").trim()
+  if (!/^[A-Za-z0-9:._-]{1,80}$/.test(id)) return null
+  var address = isAddressLike(item.address) ? String(item.address).toUpperCase() : ""
+  var label = cleanError(item.label || "") || address
+  if (!address && !label) return null
+  var kind = item.kind === "target" ? "target" : "reconnect"
+  var action = item.action === "pair" || item.action === "connect" ? item.action : ""
+  var icon = ["keyboard", "mouse", "headphones", "bluetooth"].indexOf(item.icon) >= 0 ? item.icon : "bluetooth"
+  var state = ["queued", "connecting", "pairing", "done", "failed"].indexOf(item.state) >= 0 ? item.state : "queued"
+  var attempt = Number(item.attempt)
+  if (!isFinite(attempt) || attempt < 0 || attempt > 9999) attempt = 0
+  return {
+    id: id,
+    address: address,
+    label: label,
+    kind: kind,
+    action: action,
+    icon: icon,
+    state: state,
+    attempt: Math.floor(attempt),
+    error: cleanError(item.error || "")
+  }
+}
+
+// Parse one newline-delimited JSON event printed by recover.py.
+function parseRecoveryEvent(raw) {
+  var line = String(raw || "").trim()
+  if (!line) return null
+  var data
+  try {
+    data = JSON.parse(line)
+  } catch (e) {
+    return null
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null
+  var event = String(data.event || "")
+
+  if (event === "queue") {
+    var items = []
+    if (Array.isArray(data.items)) {
+      for (var i = 0; i < data.items.length && i < 32; i++) {
+        var entry = sanitizeRecoveryItem(data.items[i])
+        if (entry) items.push(entry)
+      }
+    }
+    return { event: "queue", items: items }
+  }
+  if (event === "item") {
+    var item = sanitizeRecoveryItem(data)
+    if (!item) return null
+    item.event = "item"
+    return item
+  }
+  if (event === "reset") {
+    var stage = ["off", "on", "done", "failed"].indexOf(data.stage) >= 0 ? data.stage : ""
+    return { event: "reset", stage: stage, error: cleanError(data.error || "") }
+  }
+  if (event === "done") return { event: "done" }
+  return null
 }
 
 function nodeProps(node) {
@@ -286,6 +350,8 @@ if (typeof module !== "undefined") {
     errorHintKey: errorHintKey,
     shouldAutoRecover: shouldAutoRecover,
     parseRecoveryResult: parseRecoveryResult,
+    sanitizeRecoveryItem: sanitizeRecoveryItem,
+    parseRecoveryEvent: parseRecoveryEvent,
     nodeProps: nodeProps,
     nodeText: nodeText,
     bluetoothSinkMatches: bluetoothSinkMatches

@@ -1,6 +1,6 @@
+import contextlib
 import io
 import json
-import contextlib
 import unittest
 from unittest import mock
 
@@ -33,6 +33,47 @@ class ParseTests(unittest.TestCase):
         with mock.patch.object(recover, "device_info", return_value="\tConnected: no\n"):
             self.assertFalse(recover.is_connected("AA:BB:CC:DD:EE:01"))
 
+    def test_error_message_prefers_the_failure_line(self):
+        raw = (
+            "[CHG] Controller E8:FB:1C:5E:A6:E4 PowerState: off-enabling\n"
+            "Failed to set power on: org.bluez.Error.Failed\n"
+        )
+        self.assertEqual(recover.error_message(raw), "Failed to set power on: org.bluez.Error.Failed")
+        self.assertEqual(recover.error_message("plain text"), "plain text")
+
+
+class IconAndOrderTests(unittest.TestCase):
+    def test_device_icon_maps_bluez_icons(self):
+        cases = [
+            ("\tIcon: input-keyboard\n", "keyboard"),
+            ("\tIcon: input-mouse\n", "mouse"),
+            ("\tIcon: audio-headphones\n", "headphones"),
+            ("\tIcon: phone\n", "bluetooth"),
+            ("", "bluetooth"),
+        ]
+        for info, expected in cases:
+            with mock.patch.object(recover, "device_info", return_value=info):
+                self.assertEqual(recover.device_icon("AA:BB:CC:DD:EE:01"), expected)
+
+    def test_queue_sort_key_puts_keyboard_then_mouse_first(self):
+        items = [
+            {"address": "3", "label": "Fone", "icon": "headphones"},
+            {"address": "2", "label": "Mouse", "icon": "mouse"},
+            {"address": "1", "label": "Teclado", "icon": "keyboard"},
+            {"address": "4", "label": "TV", "icon": "bluetooth"},
+        ]
+        ordered = sorted(items, key=recover.queue_sort_key)
+        self.assertEqual([i["label"] for i in ordered], ["Teclado", "Mouse", "Fone", "TV"])
+
+    def test_candidate_addresses_finds_rotated_ble_address(self):
+        device = {"address": "D4:B3:35:93:E2:78", "label": "Pebble K380s"}
+        with mock.patch.object(recover, "paired_devices", return_value=[
+            {"address": "D4:B3:35:93:E2:79", "label": "Pebble K380s"},
+            {"address": "D7:B9:98:0F:8C:CC", "label": "Pebble M350s"},
+        ]):
+            addresses = recover.candidate_addresses(device)
+        self.assertEqual(addresses, ["D4:B3:35:93:E2:78", "D4:B3:35:93:E2:79"])
+
 
 class PowerCycleTests(unittest.TestCase):
     def test_power_cycle_turns_off_then_on(self):
@@ -51,6 +92,17 @@ class PowerCycleTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(error, "")
         self.assertEqual(calls, [("power", "off"), ("power", "on")])
+
+    def test_power_cycle_emits_reset_stages(self):
+        events = []
+        with mock.patch.object(recover, "is_powered", side_effect=[True]), \
+             mock.patch.object(recover, "bluetoothctl", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
+             mock.patch.object(recover, "power_state", return_value="off"), \
+             mock.patch.object(recover, "wait_powered", side_effect=[True, True]), \
+             mock.patch.object(recover.time, "sleep"):
+            ok, _ = recover.power_cycle(emit=events.append)
+        self.assertTrue(ok)
+        self.assertEqual([e["stage"] for e in events], ["off", "on", "done"])
 
     def test_power_cycle_reports_failed_power_on(self):
         waits = iter([True] + [False] * 6)
@@ -105,14 +157,6 @@ class PowerCycleTests(unittest.TestCase):
         self.assertEqual(calls.count(("power", "on")), 2)
         self.assertEqual(calls[0], ("power", "off"))
 
-    def test_error_message_prefers_the_failure_line(self):
-        raw = (
-            "[CHG] Controller E8:FB:1C:5E:A6:E4 PowerState: off-enabling\n"
-            "Failed to set power on: org.bluez.Error.Failed\n"
-        )
-        self.assertEqual(recover.error_message(raw), "Failed to set power on: org.bluez.Error.Failed")
-        self.assertEqual(recover.error_message("plain text"), "plain text")
-
 
 class ReconnectTests(unittest.TestCase):
     def test_reconnect_device_retries_until_connected(self):
@@ -120,6 +164,8 @@ class ReconnectTests(unittest.TestCase):
 
         def fake_bt(*args, timeout=12):
             connect_calls.append(args)
+            if args[:2] == ("devices", "Paired"):
+                return mock.Mock(returncode=0, stdout="", stderr="")
             return mock.Mock(returncode=0, stdout="Failed to connect: le-connection-abort-by-local", stderr="")
 
         connected = iter([False, False, True])
@@ -131,19 +177,62 @@ class ReconnectTests(unittest.TestCase):
         self.assertEqual(result["label"], "Teclado")
         self.assertEqual(result["attempts"], 1)
 
+    def test_reconnect_device_follows_rotated_address(self):
+        new = "D4:B3:35:93:E2:79"
+
+        def fake_bt(*args, timeout=12):
+            if args[:2] == ("devices", "Paired"):
+                return mock.Mock(returncode=0, stdout="Device D4:B3:35:93:E2:79 Pebble K380s\n", stderr="")
+            if "connect" in args:
+                if args[-1] == new:
+                    return mock.Mock(returncode=0, stdout="Connection successful", stderr="")
+                return mock.Mock(returncode=0, stdout="Failed to connect: org.bluez.Error.Failed", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        attempts = []
+        with mock.patch.object(recover, "bluetoothctl", side_effect=fake_bt), \
+             mock.patch.object(recover, "is_connected", return_value=False), \
+             mock.patch.object(recover.time, "sleep"):
+            result = recover.reconnect_device(
+                {"address": "D4:B3:35:93:E2:78", "label": "Pebble K380s"},
+                on_attempt=lambda address, attempt: attempts.append((address, attempt)),
+            )
+        self.assertTrue(result["connected"])
+        self.assertEqual(result["address"], new)
+        self.assertEqual(attempts, [
+            ("D4:B3:35:93:E2:78", 1),
+            ("D4:B3:35:93:E2:79", 1),
+        ])
+
     def test_reconnect_device_times_out(self):
         with mock.patch.object(recover, "is_connected", return_value=False), \
              mock.patch.object(recover, "bluetoothctl", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
-             mock.patch.object(recover, "RECONNECT_TIMEOUT", 0):
+             mock.patch.object(recover, "paired_devices", return_value=[]):
             result = recover.reconnect_device({"address": "AA:BB:CC:DD:EE:01", "label": "Fone"}, timeout=0)
         self.assertFalse(result["connected"])
         self.assertIn("timed out", result["error"])
 
-    def test_reconnect_all_skips_excluded_target(self):
-        seen = []
 
-        def fake_reconnect(device, timeout=recover.RECONNECT_TIMEOUT):
-            seen.append(device["address"])
+class RecoverFlowTests(unittest.TestCase):
+    def test_recover_queues_keyboard_mouse_then_target_sequentially(self):
+        snapshot = [
+            {"address": "AA:BB:CC:DD:EE:03", "label": "Fone extra"},
+            {"address": "AA:BB:CC:DD:EE:02", "label": "Mouse"},
+            {"address": "AA:BB:CC:DD:EE:01", "label": "Teclado"},
+        ]
+        icons = {
+            "AA:BB:CC:DD:EE:01": "keyboard",
+            "AA:BB:CC:DD:EE:02": "mouse",
+            "AA:BB:CC:DD:EE:03": "headphones",
+            "34:8E:1C:23:89:D8": "headphones",
+        }
+        order = []
+        events = []
+
+        def fake_reconnect(device, timeout=recover.RECONNECT_TIMEOUT, on_attempt=None):
+            order.append(device["label"])
+            if on_attempt:
+                on_attempt(device["address"], 1)
             return {
                 "address": device["address"],
                 "label": device["label"],
@@ -152,85 +241,136 @@ class ReconnectTests(unittest.TestCase):
                 "error": "",
             }
 
-        devices = [
-            {"address": "AA:BB:CC:DD:EE:01", "label": "Teclado"},
-            {"address": "AA:BB:CC:DD:EE:02", "label": "Fone"},
-        ]
-        with mock.patch.object(recover, "reconnect_device", side_effect=fake_reconnect):
-            results = recover.reconnect_all(devices, exclude=["aa:bb:cc:dd:ee:02"])
-        self.assertEqual(seen, ["AA:BB:CC:DD:EE:01"])
-        self.assertEqual(len(results), 1)
-        self.assertTrue(results[0]["connected"])
-
-
-class RecoverFlowTests(unittest.TestCase):
-    def test_recover_reconnects_snapshot_and_runs_target(self):
-        snapshot = [{"address": "AA:BB:CC:DD:EE:01", "label": "Teclado"}]
-        seen_exclude = []
-
-        def fake_reconnect_all(devices, exclude=()):
-            seen_exclude.extend(exclude)
-            return [{
-                "address": "AA:BB:CC:DD:EE:01",
-                "label": "Teclado",
-                "connected": True,
-                "attempts": 2,
-                "error": "",
-            }]
-
         def fake_target(address, action):
-            return {
-                "address": address,
-                "action": action,
-                "ok": True,
-                "label": "Kuba Mali 2",
-                "error": "",
-            }
+            order.append("target")
+            return {"address": address, "action": action, "ok": True, "label": "Kuba Mali 2", "error": ""}
 
         with mock.patch.object(recover, "connected_devices", return_value=snapshot), \
+             mock.patch.object(recover, "device_icon", side_effect=lambda addr: icons.get(addr, "bluetooth")), \
+             mock.patch.object(recover, "device_label", return_value="Kuba Mali 2"), \
              mock.patch.object(recover, "power_cycle", return_value=(True, "")), \
-             mock.patch.object(recover, "reconnect_all", side_effect=fake_reconnect_all), \
+             mock.patch.object(recover, "reconnect_device", side_effect=fake_reconnect), \
              mock.patch.object(recover, "perform_target", side_effect=fake_target):
-            result = recover.recover("34:8e:1c:23:89:d8", "pair")
+            result = recover.recover("34:8e:1c:23:89:d8", "pair", emit=events.append)
 
         self.assertTrue(result["ok"])
-        self.assertEqual(seen_exclude, ["34:8E:1C:23:89:D8"])
-        self.assertEqual(result["reconnected"][0]["label"], "Teclado")
-        self.assertTrue(result["target"]["ok"])
-        self.assertEqual(result["target"]["label"], "Kuba Mali 2")
+        self.assertEqual(order, ["Teclado", "Mouse", "Fone extra", "target"])
+        queue_event = events[0]
+        self.assertEqual(queue_event["event"], "queue")
+        self.assertEqual([i["label"] for i in queue_event["items"]], ["Teclado", "Mouse", "Fone extra", "Kuba Mali 2"])
+        self.assertEqual([i["icon"] for i in queue_event["items"]], ["keyboard", "mouse", "headphones", "headphones"])
+        self.assertEqual(events[-1]["event"], "done")
+        self.assertTrue(events[-1]["ok"])
+        self.assertEqual(events[-1]["target"]["label"], "Kuba Mali 2")
 
-    def test_recover_stops_when_reset_fails(self):
-        with mock.patch.object(recover, "connected_devices", return_value=[]), \
+    def test_recover_stops_when_reset_fails_and_marks_queue_failed(self):
+        events = []
+        with mock.patch.object(recover, "connected_devices", return_value=[{"address": "AA:BB:CC:DD:EE:01", "label": "Teclado"}]), \
+             mock.patch.object(recover, "device_icon", return_value="keyboard"), \
              mock.patch.object(recover, "power_cycle", return_value=(False, "adapter stuck")):
-            result = recover.recover()
+            result = recover.recover(emit=events.append)
         self.assertFalse(result["ok"])
         self.assertFalse(result["reset"])
         self.assertEqual(result["error"], "adapter stuck")
-        self.assertIsNone(result["target"])
+        item_events = [e for e in events if e.get("event") == "item"]
+        self.assertTrue(item_events)
+        self.assertTrue(all(e["state"] == "failed" for e in item_events))
+        self.assertEqual(events[-1]["event"], "done")
+        self.assertEqual(events[-1]["error"], "adapter stuck")
 
-    def test_recover_reports_failed_reconnects(self):
+    def test_recover_marks_failed_reconnect_in_queue_and_result(self):
         snapshot = [{"address": "AA:BB:CC:DD:EE:01", "label": "Mouse"}]
+        events = []
         with mock.patch.object(recover, "connected_devices", return_value=snapshot), \
+             mock.patch.object(recover, "device_icon", return_value="mouse"), \
              mock.patch.object(recover, "power_cycle", return_value=(True, "")), \
-             mock.patch.object(recover, "reconnect_all", return_value=[{
+             mock.patch.object(recover, "reconnect_device", return_value={
                  "address": "AA:BB:CC:DD:EE:01",
                  "label": "Mouse",
                  "connected": False,
-                 "attempts": 9,
+                 "attempts": 3,
                  "error": "le-connection-abort-by-local",
-             }]):
-            result = recover.recover()
+             }):
+            result = recover.recover(emit=events.append)
         self.assertFalse(result["ok"])
         self.assertEqual(len(result["failed"]), 1)
-        self.assertIn("abort", result["failed"][0]["error"])
+        failed_events = [e for e in events if e.get("event") == "item" and e["state"] == "failed"]
+        self.assertEqual(len(failed_events), 1)
+        self.assertIn("abort", failed_events[0]["error"])
 
-    def test_main_prints_json_result(self):
-        fake = {"ok": True, "reset": True, "error": "", "reconnected": [], "failed": [], "target": None}
+
+class RetryTests(unittest.TestCase):
+    def test_retry_reconnect_emits_item_and_done_events(self):
+        events = []
+        with mock.patch.object(recover, "device_icon", return_value="keyboard"), \
+             mock.patch.object(recover, "reconnect_device", return_value={
+                 "address": "D4:B3:35:93:E2:79",
+                 "label": "Pebble K380s",
+                 "connected": True,
+                 "attempts": 2,
+                 "error": "",
+             }):
+            result = recover.retry_reconnect(
+                "D4:B3:35:93:E2:78", "Pebble K380s", "reconnect:D4:B3:35:93:E2:78", emit=events.append
+            )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["retry"])
+        self.assertEqual(events[0]["event"], "item")
+        self.assertEqual(events[0]["id"], "reconnect:D4:B3:35:93:E2:78")
+        self.assertEqual(events[-2]["state"], "done")
+        self.assertEqual(events[-2]["address"], "D4:B3:35:93:E2:79")
+        self.assertEqual(events[-1]["event"], "done")
+        self.assertTrue(events[-1]["retry"])
+
+    def test_retry_target_reports_failure(self):
+        events = []
+        with mock.patch.object(recover, "device_icon", return_value="headphones"), \
+             mock.patch.object(recover, "perform_target", return_value={
+                 "address": "34:8E:1C:23:89:D8",
+                 "action": "pair",
+                 "ok": False,
+                 "label": "Kuba Mali 2",
+                 "error": "Failed to pair: org.bluez.Error.AuthenticationFailed",
+             }):
+            result = recover.retry_target("34:8E:1C:23:89:D8", "pair", "Kuba Mali 2", "target", emit=events.append)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["retry"])
+        self.assertFalse(result["target"]["ok"])
+        item_events = [e for e in events if e.get("event") == "item"]
+        self.assertEqual(item_events[0]["state"], "pairing")
+        self.assertEqual(item_events[-1]["state"], "failed")
+
+
+class MainTests(unittest.TestCase):
+    def test_main_prints_events_and_done_json(self):
+        events = [
+            {"event": "queue", "items": []},
+            {"event": "done", "ok": True, "reset": True, "error": "", "reconnected": [], "failed": [], "target": None},
+        ]
+
+        def fake_recover(target, action, emit=None):
+            for event in events:
+                emit(event)
+            return events[-1]
+
         buf = io.StringIO()
-        with mock.patch.object(recover, "recover", return_value=fake), contextlib.redirect_stdout(buf):
+        with mock.patch.object(recover, "recover", side_effect=fake_recover), contextlib.redirect_stdout(buf):
             code = recover.main([])
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(buf.getvalue()), fake)
+        lines = [json.loads(line) for line in buf.getvalue().splitlines()]
+        self.assertEqual([line["event"] for line in lines], ["queue", "done"])
+        self.assertTrue(lines[-1]["ok"])
+
+    def test_main_retry_flags_dispatch_to_retry_helpers(self):
+        buf = io.StringIO()
+        with mock.patch.object(recover, "retry_target", return_value={"ok": True}) as retry_target, \
+             contextlib.redirect_stdout(buf):
+            code = recover.main(["--retry-kind", "target", "--address", "34:8E:1C:23:89:D8", "--action", "pair", "--label", "Kuba"])
+        self.assertEqual(code, 0)
+        retry_target.assert_called_once()
+        args, kwargs = retry_target.call_args
+        self.assertEqual(args[0], "34:8E:1C:23:89:D8")
+        self.assertEqual(args[1], "pair")
 
 
 if __name__ == "__main__":

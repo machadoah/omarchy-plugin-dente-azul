@@ -58,6 +58,9 @@ Panel {
 
   // Address -> "connecting" | "pairing" | "disconnecting" | "forgetting".
   property var pendingActions: ({})
+  // Live recovery queue shown while the adapter is being restarted and its
+  // devices are reconnected one by one.
+  property var recoveryItems: []
 
   // Flattened device order for keyboard navigation.
   readonly property var cursorKeys: {
@@ -298,13 +301,19 @@ Panel {
     startRecovery("", "", "")
   }
 
-  // Power-cycle the adapter, reconnect everything that was connected before,
-  // and optionally retry the target action once the radio is clean again.
+  // Power-cycle the adapter, reconnect everything that was connected before
+  // through a sequential queue, and optionally retry the target action once
+  // the radio is clean again.
   function startRecovery(address, action, name) {
     if (recoverProcess.running) return
     lastRecoveryAt = Date.now()
     confirmReset = false
     resetConfirmTimer.stop()
+    recoveryItems = []
+    recoverProcess.handled = false
+    recoverProcess.retryMode = false
+    recoverProcess.retryLabel = ""
+    recoverProcess.retryKind = ""
     feedback = { kind: "warn", text: root.tr.t("recover.starting"), hint: "" }
     if (address) {
       pendingActions = Model.withPendingAction(pendingActions, address, "recovering")
@@ -321,6 +330,131 @@ Panel {
     }
     recoverProcess.command = args
     recoverProcess.running = true
+  }
+
+  function retryRecoveryItem(item) {
+    if (!item || recoverProcess.running) return
+    recoverProcess.handled = false
+    recoverProcess.retryMode = true
+    recoverProcess.retryLabel = item.label || item.address
+    recoverProcess.retryKind = item.kind
+    updateRecoveryItem({
+      id: item.id,
+      state: item.kind === "target" ? (item.action === "pair" ? "pairing" : "connecting") : "connecting",
+      error: "",
+      attempt: 0
+    })
+    feedback = { kind: "warn", text: root.tr.t(item.kind === "target" ? "recover.retryingTarget" : "recover.retrying"), hint: "" }
+    var args = [
+      "python3", "-I", root.pluginDir + "/recover.py",
+      "--retry-kind", item.kind,
+      "--address", item.address,
+      "--label", item.label || item.address,
+      "--id", item.id
+    ]
+    if (item.kind === "target") {
+      args.push("--action", item.action || "connect")
+    }
+    recoverProcess.command = args
+    recoverProcess.running = true
+  }
+
+  function updateRecoveryItem(patch) {
+    if (!patch || !patch.id) return
+    var items = recoveryItems
+    var next = []
+    var found = false
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item.id === patch.id) {
+        found = true
+        next.push(Object.assign({}, item, {
+          address: patch.address ? patch.address : item.address,
+          label: patch.label ? patch.label : item.label,
+          kind: patch.kind ? patch.kind : item.kind,
+          action: patch.action !== undefined ? patch.action : item.action,
+          icon: patch.icon ? patch.icon : item.icon,
+          state: patch.state ? patch.state : item.state,
+          attempt: patch.attempt !== undefined ? patch.attempt : item.attempt,
+          error: patch.error !== undefined ? patch.error : item.error
+        }))
+      } else {
+        next.push(item)
+      }
+    }
+    if (!found && patch.id !== "queue") {
+      var entry = Model.sanitizeRecoveryItem(patch)
+      if (entry) next.push(entry)
+    }
+    recoveryItems = next
+  }
+
+  function handleRecoveryEvent(line) {
+    var event = Model.parseRecoveryEvent(line)
+    if (!event) return
+    if (event.event === "queue") {
+      recoveryItems = event.items
+      return
+    }
+    if (event.event === "item") {
+      updateRecoveryItem(event)
+      return
+    }
+    if (event.event === "reset") {
+      if (event.stage === "off") {
+        feedback = { kind: "warn", text: root.tr.t("recover.restarting"), hint: "" }
+      } else if (event.stage === "on") {
+        feedback = { kind: "warn", text: root.tr.t("recover.poweringOn"), hint: "" }
+      }
+      return
+    }
+    if (event.event === "done") {
+      var result = Model.parseRecoveryResult(line)
+      if (!result) return
+      recoverProcess.handled = true
+      if (result.retry) {
+        finishRetry(result, recoverProcess.retryLabel, recoverProcess.retryKind)
+      } else {
+        finishRecovery(result, recoverProcess.targetName)
+      }
+    }
+  }
+
+  function finishRetry(result, fallbackLabel, fallbackKind) {
+    if (result.target) {
+      var targetName = result.target.label || fallbackLabel || result.target.address
+      if (result.target.ok) {
+        root.setFeedback("ok", root.successText(result.target.action, targetName), "")
+      } else {
+        var targetFailure = root.failureText("verb." + result.target.action, result.target.error)
+        root.setFeedback("error", targetFailure.text, targetFailure.hint)
+      }
+      return
+    }
+    if (result.ok) {
+      var okName = (result.reconnected.length > 0 && result.reconnected[0].label) || fallbackLabel || ""
+      root.setFeedback("ok", root.tr.t("recover.retryDone").arg(okName), "")
+      return
+    }
+    var errorText = result.failed.length > 0 && result.failed[0].error ? result.failed[0].error : result.error
+    var retryFailure = root.failureText("verb.reconnect", errorText)
+    root.setFeedback("error", retryFailure.text, retryFailure.hint)
+  }
+
+  function failActiveRecoveryItems(message) {
+    var items = recoveryItems
+    var next = []
+    var changed = false
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item.state === "queued" || item.state === "connecting" || item.state === "pairing") {
+        changed = true
+        next.push(Object.assign({}, item, { state: "failed", error: message || "" }))
+      } else {
+        next.push(item)
+      }
+    }
+    if (changed) recoveryItems = next
   }
 
   function finishRecovery(result, fallbackName) {
@@ -424,6 +558,7 @@ Panel {
       confirmReset = false
       armedForgetKey = ""
       feedback = null
+      if (!recoverProcess.running) recoveryItems = []
     } else {
       confirmPowerOff = false
       confirmReset = false
@@ -564,24 +699,31 @@ Panel {
     property string targetAddress: ""
     property string targetAction: ""
     property string targetName: ""
-    stdout: StdioCollector { id: recoverStdout; waitForEnd: true }
+    property bool retryMode: false
+    property string retryLabel: ""
+    property string retryKind: ""
+    property bool handled: false
+    stdout: SplitParser {
+      onRead: function(line) { root.handleRecoveryEvent(line) }
+    }
     stderr: StdioCollector { id: recoverStderr; waitForEnd: true }
     onExited: function(exitCode) {
       var address = recoverProcess.targetAddress
-      var name = recoverProcess.targetName || address
+      if (address) root.pendingActions = Model.withPendingAction(root.pendingActions, address, "")
+      if (!recoverProcess.handled) {
+        var err = Model.cleanError(String(recoverStderr.text || ""))
+        var message = err !== "" ? err : "exit " + exitCode
+        root.failActiveRecoveryItems(message)
+        var failure = root.failureText(recoverProcess.retryMode ? "verb.reconnect" : "verb.recover", message)
+        root.setFeedback("error", failure.text, failure.hint)
+      }
       recoverProcess.targetAddress = ""
       recoverProcess.targetAction = ""
       recoverProcess.targetName = ""
-      if (address) root.pendingActions = Model.withPendingAction(root.pendingActions, address, "")
-      var out = String(recoverStdout.text || "")
-      var err = String(recoverStderr.text || "")
-      var parsed = Model.parseRecoveryResult(out)
-      if (!parsed) {
-        var failure = root.failureText("verb.recover", err || out)
-        root.setFeedback("error", failure.text, failure.hint)
-        return
-      }
-      root.finishRecovery(parsed, name)
+      recoverProcess.retryMode = false
+      recoverProcess.retryLabel = ""
+      recoverProcess.retryKind = ""
+      recoverProcess.handled = false
     }
   }
 
@@ -758,6 +900,31 @@ Panel {
               font.pixelSize: Style.font.caption
               wrapMode: Text.WordWrap
               width: parent.width
+            }
+          }
+        }
+
+        // ---------- Recovery queue ----------
+        Column {
+          id: recoverySection
+          visible: root.recoveryItems.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+
+          PanelSectionHeader {
+            text: root.tr.t("section.recovering")
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            bottomPadding: Style.space(6)
+          }
+
+          Repeater {
+            model: root.recoveryItems
+            QueueRow {
+              required property var modelData
+              required property int index
+              width: recoverySection.width
+              item: modelData
             }
           }
         }
@@ -965,6 +1132,128 @@ Panel {
             width: parent.width
           }
         }
+      }
+    }
+  }
+
+  component QueueRow: CursorSurface {
+    id: qrow
+    required property var item
+
+    readonly property bool failed: !!(item && item.state === "failed")
+    readonly property bool clickable: failed && !root.busy && !recoverProcess.running
+    readonly property string stateText: {
+      if (!item) return ""
+      if (item.state === "queued") return root.tr.t("queue.queued")
+      if (item.state === "connecting") {
+        if (item.attempt > 0) return root.tr.t("queue.connectingAttempt").arg(Commons.I18n.formatNumber(item.attempt))
+        return root.tr.t("queue.connecting")
+      }
+      if (item.state === "pairing") return root.tr.t("queue.pairing")
+      if (item.state === "done") return root.tr.t("queue.done")
+      if (item.state === "failed") return item.error !== "" ? root.tr.t("queue.failedWith").arg(item.error) : root.tr.t("queue.failed")
+      return ""
+    }
+    readonly property string iconText: {
+      if (!item) return "󰂯"
+      if (item.icon === "keyboard") return "󰌌"
+      if (item.icon === "mouse") return "󰍽"
+      if (item.icon === "headphones") return "󰋋"
+      return "󰂯"
+    }
+    readonly property color stateColor: {
+      if (qrow.failed) return root.errorColor
+      if (item && item.state === "done") return Commons.Color.accent
+      if (item && (item.state === "connecting" || item.state === "pairing")) return root.bar.foreground
+      return Qt.darker(root.bar.foreground, 1.5)
+    }
+
+    hasCursor: false
+    current: !!(item && item.state === "done")
+    foreground: root.bar.foreground
+    fill: root.hoverFill
+    currentFill: root.selectedFill
+    implicitHeight: qrowContent.implicitHeight + Style.spacing.rowPaddingX
+
+    MouseArea {
+      id: qrowMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      enabled: qrow.clickable
+      acceptedButtons: Qt.LeftButton
+      cursorShape: qrow.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: root.retryRecoveryItem(qrow.item)
+    }
+
+    PanelToolTip {
+      visible: qrow.failed && qrowMouse.containsMouse && !root.busy
+      text: root.tr.t("queue.retryTooltip")
+      fontFamily: root.bar.fontFamily
+    }
+
+    Item {
+      id: qrowContent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      implicitHeight: Math.max(qicon.implicitHeight, qinfo.implicitHeight, retryBtn.implicitHeight)
+
+      Text {
+        id: qicon
+        textFormat: Text.PlainText
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: qrow.iconText
+        color: qrow.stateColor
+        font.family: root.bar.fontFamily
+        font.pixelSize: Style.font.heading
+      }
+
+      Column {
+        id: qinfo
+        anchors.left: qicon.right
+        anchors.leftMargin: Style.space(10)
+        anchors.right: retryBtn.visible ? retryBtn.left : parent.right
+        anchors.rightMargin: retryBtn.visible ? Style.space(8) : 0
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(1)
+
+        Text {
+          textFormat: Text.PlainText
+          text: qrow.item ? (qrow.item.label || qrow.item.address) : ""
+          color: root.bar.foreground
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.body
+          elide: Text.ElideRight
+          width: parent.width
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          visible: qrow.stateText !== ""
+          text: qrow.stateText
+          color: qrow.stateColor
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          width: parent.width
+        }
+      }
+
+      PanelActionButton {
+        id: retryBtn
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        visible: qrow.failed
+        enabled: qrow.clickable
+        iconText: "󰑐"
+        tooltipText: root.tr.t("queue.retry")
+        foreground: root.bar.foreground
+        hoverColor: Commons.Color.accent
+        fontFamily: root.bar.fontFamily
+        onClicked: root.retryRecoveryItem(qrow.item)
       }
     }
   }

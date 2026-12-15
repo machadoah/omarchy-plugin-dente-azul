@@ -122,6 +122,55 @@ test("parseRecoveryResult rejects malformed or non-object output", () => {
   assert.equal(Model.parseRecoveryResult('{"ok":false,"reset":false}').reset, false)
 })
 
+test("parseRecoveryResult carries the retry flag", () => {
+  const result = Model.parseRecoveryResult(JSON.stringify({ event: "done", ok: true, reset: true, retry: true, target: null }))
+  assert.equal(result.retry, true)
+})
+
+test("parseRecoveryEvent reads queue and item updates with sanitization", () => {
+  const queue = Model.parseRecoveryEvent(JSON.stringify({
+    event: "queue",
+    items: [
+      { id: "reconnect:AA:BB:CC:DD:EE:01", address: "aa:bb:cc:dd:ee:01", label: "Pebble K380s", kind: "reconnect", action: "", icon: "keyboard", state: "queued" },
+      { id: "target", address: "34:8E:1C:23:89:D8", label: "Kuba Mali 2", kind: "target", action: "pair", icon: "headphones", state: "queued" }
+    ]
+  }))
+  assert.equal(queue.event, "queue")
+  assert.equal(queue.items[0].address, "AA:BB:CC:DD:EE:01")
+  assert.equal(queue.items[0].icon, "keyboard")
+  assert.equal(queue.items[1].kind, "target")
+
+  const item = Model.parseRecoveryEvent(JSON.stringify({
+    event: "item",
+    id: "target",
+    address: "34:8E:1C:23:89:D8",
+    label: "<b>Kuba</b>",
+    kind: "target",
+    action: "pair",
+    icon: "headphones",
+    state: "connecting",
+    attempt: 3,
+    error: "\u001b[0;91mFailed\u001b[0m"
+  }))
+  assert.equal(item.event, "item")
+  assert.equal(item.state, "connecting")
+  assert.equal(item.attempt, 3)
+  assert.equal(item.label, "<b>Kuba</b>")
+  assert.equal(item.error, "Failed")
+
+  const reset = Model.parseRecoveryEvent(JSON.stringify({ event: "reset", stage: "on", error: "" }))
+  assert.deepEqual(reset, { event: "reset", stage: "on", error: "" })
+  assert.deepEqual(Model.parseRecoveryEvent(JSON.stringify({ event: "done", ok: true })), { event: "done" })
+})
+
+test("parseRecoveryEvent rejects malformed input and caps queue size", () => {
+  assert.equal(Model.parseRecoveryEvent("nope"), null)
+  assert.equal(Model.parseRecoveryEvent(JSON.stringify({ event: "item", id: "bad id!", address: "AA:BB:CC:DD:EE:01" })), null)
+  assert.equal(Model.parseRecoveryEvent(JSON.stringify({ event: "queue", items: [{ id: "bad id!", label: "x" }] })).items.length, 0)
+  const many = Array.from({ length: 50 }, (_, i) => ({ id: `item-${i}`, address: "AA:BB:CC:DD:EE:01", label: "x" }))
+  assert.equal(Model.parseRecoveryEvent(JSON.stringify({ event: "queue", items: many })).items.length, 32)
+})
+
 test("bluetoothSinkMatches finds the matching pipewire sink", () => {
   const sink = {
     isSink: true,

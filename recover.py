@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Reset the Bluetooth adapter and reconnect the devices that were connected.
+"""Reset the Bluetooth adapter and reconnect devices through a visible queue.
 
 Some Bluetooth controllers keep a stale ACL link after a failed pairing or
 disconnect and then answer every new connection attempt with
@@ -7,26 +7,26 @@ disconnect and then answer every new connection attempt with
 state is a power cycle of the adapter.
 
 This helper snapshots the connected devices first, power-cycles the adapter,
-then reconnects every snapshotted device in parallel while it also retries the
-requested target action (pair/connect). It prints one JSON object on the last
-line of stdout for the QML panel to display.
+then reconnects each snapshotted device sequentially — keyboard first, mouse
+second, everything else next, and the requested target last — emitting one JSON
+event per line on stdout so the QML panel can show live queue progress.
 """
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
-import threading
 import time
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 DEVICE_RE = re.compile(r"^Device\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\s*(.*)$")
-ADDRESS_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 
-RECONNECT_TIMEOUT = 35.0
-CONNECT_ATTEMPT_TIMEOUT = 8.0
+RECONNECT_TIMEOUT = 20.0
+CONNECT_ATTEMPT_TIMEOUT = 6.0
 TARGET_TIMEOUT = 45.0
+ICON_NAMES = ("keyboard", "mouse", "headphones", "bluetooth")
 
 
 def clean(text, limit=240):
@@ -39,8 +39,6 @@ def clean(text, limit=240):
 
 
 def _env():
-    import os
-
     env = os.environ.copy()
     env["LC_ALL"] = "C"
     return env
@@ -90,6 +88,11 @@ def error_message(raw):
     return clean(raw)
 
 
+def emit_event(emit, event):
+    if emit is not None:
+        emit(event)
+
+
 def parse_connected(output):
     devices = []
     seen = set()
@@ -111,6 +114,11 @@ def connected_devices():
     return parse_connected((proc.stdout or "") + "\n" + (proc.stderr or ""))
 
 
+def paired_devices():
+    proc = bluetoothctl("devices", "Paired", timeout=8)
+    return parse_connected((proc.stdout or "") + "\n" + (proc.stderr or ""))
+
+
 def device_info(address):
     proc = bluetoothctl("info", address, timeout=6)
     return ANSI_RE.sub("", (proc.stdout or "") + "\n" + (proc.stderr or ""))
@@ -129,6 +137,26 @@ def device_label(address):
             if label:
                 return label
     return address
+
+
+def device_icon(address):
+    info = device_info(address)
+    match = re.search(r"^\s*Icon:\s*(.+?)\s*$", info, re.MULTILINE)
+    if not match:
+        return "bluetooth"
+    raw = match.group(1).strip().lower()
+    if "keyboard" in raw:
+        return "keyboard"
+    if "mouse" in raw or "gaming" in raw:
+        return "mouse"
+    if "headset" in raw or "headphone" in raw or "audio" in raw:
+        return "headphones"
+    return "bluetooth"
+
+
+def queue_sort_key(device):
+    priority = {"keyboard": 0, "mouse": 1}.get(device.get("icon") or "bluetooth", 2)
+    return (priority, str(device.get("label") or "").lower(), str(device.get("address") or ""))
 
 
 def is_powered():
@@ -153,11 +181,14 @@ def wait_powered(target, seconds):
     return is_powered() is target
 
 
-def power_cycle():
+def power_cycle(emit=None):
     if is_powered():
+        emit_event(emit, {"event": "reset", "stage": "off", "error": ""})
         proc = bluetoothctl("power", "off", timeout=10)
         if not wait_powered(False, 8):
-            return False, error_message((proc.stdout or "") + "\n" + (proc.stderr or "")) or "adapter did not power off"
+            error = error_message((proc.stdout or "") + "\n" + (proc.stderr or "")) or "adapter did not power off"
+            emit_event(emit, {"event": "reset", "stage": "failed", "error": error})
+            return False, error
         # Wait for the controller to finish its power-down transition before
         # asking it back on; asking during off-disabling fails with
         # org.bluez.Error.Failed.
@@ -168,13 +199,16 @@ def power_cycle():
             time.sleep(0.25)
         time.sleep(0.6)
 
+    emit_event(emit, {"event": "reset", "stage": "on", "error": ""})
     last_error = ""
     for _ in range(6):
         proc = bluetoothctl("power", "on", timeout=10)
         if wait_powered(True, 3):
+            emit_event(emit, {"event": "reset", "stage": "done", "error": ""})
             return True, ""
         last_error = error_message((proc.stdout or "") + "\n" + (proc.stderr or "")) or "adapter did not power on"
         time.sleep(1.0)
+    emit_event(emit, {"event": "reset", "stage": "failed", "error": last_error})
     return False, last_error
 
 
@@ -182,66 +216,66 @@ def scan(seconds=5):
     bluetoothctl("--timeout", str(seconds), "scan", "on", timeout=seconds + 8)
 
 
-def reconnect_device(device, timeout=RECONNECT_TIMEOUT):
-    address = device["address"]
+def candidate_addresses(device):
+    base = str(device.get("address", "")).upper()
+    addresses = [base] if base else []
+    label = (device.get("label") or "").strip().lower()
+    if label:
+        for candidate in paired_devices():
+            address = candidate["address"].upper()
+            if address not in addresses and candidate["label"].strip().lower() == label:
+                addresses.append(address)
+    return addresses
+
+
+def reconnect_device(device, timeout=RECONNECT_TIMEOUT, on_attempt=None):
+    base_address = str(device.get("address", "")).upper()
+    label = device.get("label") or base_address
     deadline = time.monotonic() + timeout
     attempts = 0
     last_error = ""
+    candidates = candidate_addresses(device) or ([base_address] if base_address else [])
+
     while time.monotonic() < deadline:
-        if is_connected(address):
-            return {
-                "address": address,
-                "label": device.get("label") or address,
-                "connected": True,
-                "attempts": attempts,
-                "error": "",
-            }
+        for address in candidates:
+            if is_connected(address):
+                return {
+                    "address": address,
+                    "label": label,
+                    "connected": True,
+                    "attempts": attempts,
+                    "error": "",
+                }
         attempts += 1
-        proc = bluetoothctl("--timeout", str(int(CONNECT_ATTEMPT_TIMEOUT)), "connect", address, timeout=CONNECT_ATTEMPT_TIMEOUT + 6)
-        out = output_of(proc)
-        if "Connection successful" in out or is_connected(address):
-            return {
-                "address": address,
-                "label": device.get("label") or address,
-                "connected": True,
-                "attempts": attempts,
-                "error": "",
-            }
-        message = error_message((proc.stdout or "") + "\n" + (proc.stderr or ""))
-        if message:
-            last_error = message
+        if attempts > 1 and attempts % 3 == 1:
+            refreshed = candidate_addresses(device)
+            if refreshed:
+                candidates = refreshed
+        for address in candidates:
+            if on_attempt is not None:
+                on_attempt(address, attempts)
+            proc = bluetoothctl("--timeout", str(int(CONNECT_ATTEMPT_TIMEOUT)), "connect", address, timeout=CONNECT_ATTEMPT_TIMEOUT + 6)
+            out = output_of(proc)
+            if "Connection successful" in out or is_connected(address):
+                return {
+                    "address": address,
+                    "label": label,
+                    "connected": True,
+                    "attempts": attempts,
+                    "error": "",
+                }
+            message = error_message((proc.stdout or "") + "\n" + (proc.stderr or ""))
+            if message:
+                last_error = message
         time.sleep(1.0)
+
     return {
-        "address": address,
-        "label": device.get("label") or address,
+        "address": candidates[0] if candidates else base_address,
+        "label": label,
         "connected": False,
         "attempts": attempts,
         "error": last_error or "timed out reconnecting",
     }
-
-
-def reconnect_all(devices, exclude=()):
-    excluded = {a.upper() for a in exclude}
-    results = []
-    lock = threading.Lock()
-    threads = []
-
-    def worker(device):
-        result = reconnect_device(device)
-        with lock:
-            results.append(result)
-
-    for device in devices:
-        if device["address"].upper() in excluded:
-            continue
-        thread = threading.Thread(target=worker, args=(device,), daemon=True)
-        thread.start()
-        threads.append(thread)
-
-    for thread in threads:
-        thread.join()
-
-    return results
 
 
 def perform_target(address, action):
@@ -264,9 +298,57 @@ def perform_target(address, action):
     }
 
 
-def recover(target_address="", target_action=""):
+def queue_entry(item, state="queued", error="", attempt=0):
+    return {
+        "id": item["id"],
+        "address": item.get("address", ""),
+        "label": item.get("label", ""),
+        "kind": item.get("kind", "reconnect"),
+        "action": item.get("action", ""),
+        "icon": item.get("icon", "bluetooth"),
+        "state": state,
+        "attempt": attempt,
+        "error": error,
+    }
+
+
+def recover(target_address="", target_action="", emit=None):
     before = connected_devices()
-    reset_ok, reset_error = power_cycle()
+    for device in before:
+        device["icon"] = device_icon(device["address"])
+        device["id"] = "reconnect:" + device["address"].upper()
+        device["kind"] = "reconnect"
+        device["action"] = ""
+    before.sort(key=queue_sort_key)
+
+    target_address = str(target_address or "").upper()
+    target_item = None
+    if target_address and target_action in ("pair", "connect"):
+        before = [d for d in before if d["address"].upper() != target_address]
+        target_item = {
+            "id": "target",
+            "address": target_address,
+            "label": device_label(target_address),
+            "kind": "target",
+            "action": target_action,
+            "icon": device_icon(target_address),
+        }
+
+    items = [queue_entry(device) for device in before]
+    if target_item is not None:
+        items.append(queue_entry(target_item))
+    emit_event(emit, {"event": "queue", "items": items})
+
+    def item_event(item, state, attempt=0, error="", address=None, label=None):
+        event = queue_entry(item, state=state, attempt=attempt, error=error)
+        if address:
+            event["address"] = address
+        if label:
+            event["label"] = label
+        event["event"] = "item"
+        emit_event(emit, event)
+
+    reset_ok, reset_error = power_cycle(emit=emit)
     result = {
         "ok": reset_ok,
         "reset": reset_ok,
@@ -276,46 +358,118 @@ def recover(target_address="", target_action=""):
         "target": None,
     }
     if not reset_ok:
+        for item in items:
+            item_event(item, "failed", error=result["error"])
+        emit_event(emit, {"event": "done", **result})
         return result
 
-    target_address = target_address.upper()
-    exclude = [target_address] if target_address and target_action else []
+    for item in items:
+        if item["kind"] == "target":
+            item_event(item, "pairing" if item["action"] == "pair" else "connecting")
+            target_result = perform_target(item["address"], item["action"])
+            result["target"] = target_result
+            if target_result["ok"]:
+                item_event(item, "done", address=target_result["address"], label=target_result["label"])
+            else:
+                item_event(item, "failed", error=target_result["error"], address=target_result["address"], label=target_result["label"])
+            continue
 
-    # Start reconnecting the snapshotted devices while the target action runs.
-    # The helper runs reconnect_all synchronously, so run the target in a
-    # thread and the reconnect pool in the main thread to overlap both waits.
-    target_result = {}
-    target_thread = None
-    if target_address and target_action in ("pair", "connect"):
-        def target_worker():
-            target_result["value"] = perform_target(target_address, target_action)
-
-        target_thread = threading.Thread(target=target_worker, daemon=True)
-        target_thread.start()
-
-    reconnect_results = reconnect_all(before, exclude=exclude)
-
-    if target_thread is not None:
-        target_thread.join()
-        result["target"] = target_result.get("value")
-
-    for item in reconnect_results:
-        entry = {
-            "address": item["address"],
-            "label": item["label"],
-            "error": item["error"],
-        }
-        if item["connected"]:
+        item_event(item, "connecting")
+        rec = reconnect_device(item, on_attempt=lambda address, attempts, it=item: item_event(it, "connecting", attempt=attempts, address=address))
+        entry = {"address": rec["address"], "label": rec["label"], "error": rec["error"]}
+        if rec["connected"]:
             result["reconnected"].append(entry)
+            item_event(item, "done", attempt=rec.get("attempts", 0), address=rec["address"], label=rec["label"])
         else:
             result["failed"].append(entry)
+            item_event(item, "failed", attempt=rec.get("attempts", 0), error=rec["error"], address=rec["address"], label=rec["label"])
 
-    if result["target"] is not None and result["target"]["ok"]:
-        result["ok"] = True
-    elif result["target"] is not None:
-        result["ok"] = False
+    if result["target"] is not None:
+        result["ok"] = bool(result["target"]["ok"])
     elif result["failed"]:
         result["ok"] = False
+    _emit_done(emit, result)
+    return result
+
+
+def _emit_done(emit, result):
+    event = {"event": "done"}
+    event.update(result)
+    emit_event(emit, event)
+
+
+def retry_reconnect(address, label="", item_id="", timeout=RECONNECT_TIMEOUT, emit=None):
+    address = str(address or "").upper()
+    item_id = item_id or ("reconnect:" + address)
+    label = label or device_label(address)
+    item = {
+        "id": item_id,
+        "address": address,
+        "label": label,
+        "kind": "reconnect",
+        "action": "",
+        "icon": device_icon(address),
+    }
+
+    def item_event(state, attempt=0, error="", addr=None, lbl=None):
+        event = queue_entry(item, state=state, attempt=attempt, error=error)
+        if addr:
+            event["address"] = addr
+        if lbl:
+            event["label"] = lbl
+        event["event"] = "item"
+        emit_event(emit, event)
+
+    item_event("connecting")
+    rec = reconnect_device(item, timeout=timeout, on_attempt=lambda addr, attempts: item_event("connecting", attempt=attempts, addr=addr))
+    entry = {"address": rec["address"], "label": rec["label"], "error": rec["error"]}
+    if rec["connected"]:
+        item_event("done", attempt=rec.get("attempts", 0), addr=rec["address"], lbl=rec["label"])
+        result = {"ok": True, "reset": True, "retry": True, "error": "", "reconnected": [entry], "failed": [], "target": None}
+    else:
+        item_event("failed", attempt=rec.get("attempts", 0), error=rec["error"], addr=rec["address"], lbl=rec["label"])
+        result = {"ok": False, "reset": True, "retry": True, "error": rec["error"], "reconnected": [], "failed": [entry], "target": None}
+    _emit_done(emit, result)
+    return result
+
+
+def retry_target(address, action, label="", item_id="", emit=None):
+    address = str(address or "").upper()
+    item_id = item_id or "target"
+    action = action if action in ("pair", "connect") else "connect"
+    label = label or device_label(address)
+    item = {
+        "id": item_id,
+        "address": address,
+        "label": label,
+        "kind": "target",
+        "action": action,
+        "icon": device_icon(address),
+    }
+
+    def item_event(state, error="", lbl=None):
+        event = queue_entry(item, state=state, error=error)
+        if lbl:
+            event["label"] = lbl
+        event["event"] = "item"
+        emit_event(emit, event)
+
+    item_event("pairing" if action == "pair" else "connecting")
+    target_result = perform_target(address, action)
+    if target_result["ok"]:
+        item_event("done", lbl=target_result["label"])
+    else:
+        item_event("failed", error=target_result["error"], lbl=target_result["label"])
+    result = {
+        "ok": bool(target_result["ok"]),
+        "reset": True,
+        "retry": True,
+        "error": "" if target_result["ok"] else target_result["error"],
+        "reconnected": [],
+        "failed": [],
+        "target": target_result,
+    }
+    _emit_done(emit, result)
     return result
 
 
@@ -323,10 +477,27 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Reset the Bluetooth adapter and reconnect devices")
     parser.add_argument("--target", default="", help="device address for the follow-up action")
     parser.add_argument("--action", default="", choices=["", "pair", "connect"])
+    parser.add_argument("--retry-kind", default="", choices=["", "reconnect", "target"])
+    parser.add_argument("--address", default="")
+    parser.add_argument("--label", default="")
+    parser.add_argument("--id", default="")
+    parser.add_argument("--timeout", type=float, default=RECONNECT_TIMEOUT)
     args = parser.parse_args(argv)
-    target = args.target if args.action else ""
-    result = recover(target, args.action if target else "")
-    print(json.dumps(result, ensure_ascii=False))
+
+    def emit(event):
+        print(json.dumps(event, ensure_ascii=False), flush=True)
+
+    if args.retry_kind == "reconnect":
+        if not args.address:
+            parser.error("--retry-kind reconnect requires --address")
+        result = retry_reconnect(args.address, args.label, args.id, timeout=args.timeout, emit=emit)
+    elif args.retry_kind == "target":
+        if not args.address:
+            parser.error("--retry-kind target requires --address")
+        result = retry_target(args.address, args.action or "connect", args.label, args.id, emit=emit)
+    else:
+        target = args.target if args.action else ""
+        result = recover(target, args.action if target else "", emit=emit)
     return 0 if result["ok"] else 1
 
 

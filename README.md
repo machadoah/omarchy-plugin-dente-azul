@@ -21,14 +21,17 @@ painel mostra a mensagem e uma dica de como resolver.
   - troca automática da saída de áudio para o fone ao conectar.
 - **Diagnóstico de falhas**: executa `omarchy-bluetooth` e captura a saída,
   mostrando o erro limpo e uma dica traduzida para os casos comuns.
-- **Recuperação automática do adaptador**: quando conectar/parear falha com
-  `AuthenticationFailed`, `already-connected` ou `ACL Connection Already
+- **Recuperação automática do adaptador com fila**: quando conectar/parear falha
+  com `AuthenticationFailed`, `already-connected` ou `ACL Connection Already
   Exists` (link fantasma no controlador Bluetooth), o plugin, por padrão,
-  reinicia o adaptador (`power off`/`on`), reconecta sozinho todos os
-  dispositivos que estavam conectados antes do reset (tentando em paralelo por
-  até ~35s) e repete a ação original uma vez. Também há a ação manual
-  **Reiniciar adaptador e reconectar** (com confirmação em dois cliques ou
-  tecla `R`).
+  reinicia o adaptador (`power off`/`on`), reconecta os dispositivos que
+  estavam conectados antes do reset **um por vez**, em ordem de prioridade
+  (teclado → mouse → outros → alvo), e repete a ação original. Uma seção
+  **Reconectando** mostra a fila ao vivo (aguardando, conectando com número de
+  tentativas, pareando, conectado, falhou com o erro) e permite clicar em um
+  item que falhou para tentar de novo. Endereços BLE rotacionados são
+  resolvidos pelo nome/lista de pareados. Também há a ação manual **Reiniciar
+  adaptador e reconectar** (confirmação em dois cliques ou tecla `R`).
 - **i18n**: inglês, português (pt e pt-BR), seguindo o idioma do Omarchy.
 
 ## Instalação

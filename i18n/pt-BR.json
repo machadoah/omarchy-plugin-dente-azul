@@ -75,5 +75,21 @@
   "verb.recover": "reiniciar o Bluetooth",
   "reset.action": "Reiniciar adaptador e reconectar",
   "reset.confirm": "Pressione de novo para reiniciar o Bluetooth. Os dispositivos conectados vão desconectar por um instante e reconectar.",
-  "footer.version": "Versão %1"
+  "footer.version": "Versão %1",
+  "section.recovering": "Reconectando",
+  "queue.queued": "Aguardando…",
+  "queue.connecting": "Conectando…",
+  "queue.connectingAttempt": "Conectando… (tentativa %1)",
+  "queue.pairing": "Pareando…",
+  "queue.done": "Conectado",
+  "queue.failed": "Falhou",
+  "queue.failedWith": "Falhou: %1",
+  "queue.retry": "Tentar de novo",
+  "queue.retryTooltip": "Tentar conectar este dispositivo de novo",
+  "recover.restarting": "Reiniciando adaptador…",
+  "recover.poweringOn": "Religando o Bluetooth…",
+  "recover.retrying": "Tentando de novo…",
+  "recover.retryingTarget": "Tentando de novo…",
+  "recover.retryDone": "Reconectado: %1",
+  "verb.reconnect": "reconectar"
 }
