@@ -74,5 +74,6 @@
   },
   "verb.recover": "restart Bluetooth",
   "reset.action": "Restart adapter & reconnect",
-  "reset.confirm": "Press again to restart Bluetooth. Connected devices will briefly disconnect and then reconnect."
+  "reset.confirm": "Press again to restart Bluetooth. Connected devices will briefly disconnect and then reconnect.",
+  "footer.version": "Version %1"
 }

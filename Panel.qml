@@ -23,6 +23,28 @@ Panel {
   Commons.Translations { id: i18n; directory: Qt.resolvedUrl("i18n") }
   readonly property var tr: i18n
 
+  // Version shown in the panel footer, read from the plugin manifest so it
+  // stays in sync with the released version.
+  property string version: "1.0.0"
+
+  FileView {
+    id: manifestFile
+    path: root.pluginDir + "/manifest.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      var parsedVersion = ""
+      try {
+        var parsed = JSON.parse(text())
+        if (parsed && typeof parsed.version === "string") parsedVersion = parsed.version.trim()
+      } catch (e) {
+        parsedVersion = ""
+      }
+      if (/^[0-9A-Za-z._+-]{1,24}$/.test(parsedVersion)) root.version = parsedVersion
+    }
+    onFileChanged: reload()
+  }
+
   readonly property var adapter: Bluetooth.defaultAdapter
   readonly property var devices: Bluetooth.devices ? Bluetooth.devices.values : []
   readonly property var groups: Model.deviceLists(devices)
@@ -919,14 +941,29 @@ Panel {
           }
         }
 
-        Text {
-          textFormat: Text.PlainText
-          text: root.tr.t("hint.keys")
-          color: Qt.darker(root.bar.foreground, 1.6)
-          font.family: root.bar.fontFamily
-          font.pixelSize: Style.font.caption
-          wrapMode: Text.WordWrap
+        Column {
           width: parent.width
+          spacing: Style.space(4)
+
+          Text {
+            textFormat: Text.PlainText
+            text: root.tr.t("hint.keys")
+            color: Qt.darker(root.bar.foreground, 1.6)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: root.tr.t("footer.version").arg(root.version)
+            color: Qt.darker(root.bar.foreground, 1.7)
+            font.family: root.bar.fontFamily
+            font.pixelSize: Style.font.caption
+            horizontalAlignment: Text.AlignRight
+            width: parent.width
+          }
         }
       }
     }

@@ -74,5 +74,6 @@
   },
   "verb.recover": "reiniciar o Bluetooth",
   "reset.action": "Reiniciar adaptador e reconectar",
-  "reset.confirm": "Pressione de novo para reiniciar o Bluetooth. Os dispositivos conectados vão desconectar por um instante e reconectar."
+  "reset.confirm": "Pressione de novo para reiniciar o Bluetooth. Os dispositivos conectados vão desconectar por um instante e reconectar.",
+  "footer.version": "Versão %1"
 }
