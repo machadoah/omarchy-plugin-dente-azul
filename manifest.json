@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "dente-azul",
+  "name": "Dente Azul",
+  "version": "1.0.0",
+  "author": "machadoah",
+  "license": "MIT",
+  "description": "Bluetooth control center for the Omarchy bar: power, scanning, pairing, connect/disconnect, forget, battery, and clear error feedback",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Dente Azul",
+    "description": "Manage Bluetooth devices from the bar: connect, disconnect, pair, forget, and see why an action failed.",
+    "category": "Network",
+    "aliases": [
+      "bluetooth",
+      "bt"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

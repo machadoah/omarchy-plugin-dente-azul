@@ -1,0 +1,234 @@
+// Pure helpers behind the Dente Azul Bluetooth panel.
+// Kept free of QML types so they can be tested with Node (tests/model.test.cjs).
+
+function toArray(values) {
+  if (!values) return []
+  if (Array.isArray(values)) return values.slice()
+
+  var length = Number(values.length || 0)
+  if (!isFinite(length) || length <= 0) return []
+
+  var list = []
+  for (var i = 0; i < length; i++) list.push(values[i])
+  return list
+}
+
+function deviceLabel(device) {
+  if (!device) return ""
+  return String(device.deviceName || device.name || "").trim()
+}
+
+function isUuidLike(value) {
+  var text = String(value || "").trim()
+  if (text === "") return false
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
+    || /^[0-9a-f]{32}$/i.test(text)
+    || /^0x[0-9a-f]{4,32}$/i.test(text)
+}
+
+function isAddressLike(value) {
+  var text = String(value || "").trim()
+  return /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(text)
+}
+
+function normalizedAddress(value) {
+  return String(value || "").trim().toLowerCase().replace(/[^0-9a-f]/g, "")
+}
+
+function hasHumanName(device) {
+  var label = deviceLabel(device)
+  return label !== "" && !isUuidLike(label) && !isAddressLike(label)
+}
+
+function rowKey(device) {
+  if (!device) return ""
+  var address = String(device.address || "").trim().toLowerCase()
+  return address !== "" ? address : deviceLabel(device).toLowerCase()
+}
+
+// Primitives-only projection of a BlueZ device. Delegates must not hold live
+// Device wrapper objects: BlueZ churn can destroy them while a delegate is
+// still incubating. Actions resolve the fresh device from root by address.
+function deviceRow(d) {
+  if (!d) return null
+  return {
+    address: d.address || "",
+    name: d.name || "",
+    deviceName: d.deviceName || "",
+    connected: !!d.connected,
+    paired: !!d.paired,
+    bonded: !!d.bonded,
+    trusted: !!d.trusted,
+    state: d.state !== undefined ? d.state : -1,
+    batteryAvailable: !!d.batteryAvailable,
+    battery: d.battery !== undefined ? d.battery : 0,
+    pairing: !!d.pairing
+  }
+}
+
+function rows(devices) {
+  var list = toArray(devices)
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var row = deviceRow(list[i])
+    if (row) out.push(row)
+  }
+  return out
+}
+
+function deviceLists(devices) {
+  var values = toArray(devices)
+  var connected = []
+  var known = []
+  var discovered = []
+
+  var unique = new Map()
+  for (var i = 0; i < values.length; i++) {
+    var d = values[i]
+    if (!d || !hasHumanName(d)) continue
+    var key = rowKey(d) || d
+    var priority = d.connected ? 2 : d.paired || d.bonded || d.trusted ? 1 : 0
+    var previous = unique.get(key)
+    if (!previous || priority > previous.priority) unique.set(key, { device: d, priority: priority })
+  }
+
+  unique.forEach(function (entry) {
+    if (entry.priority === 2) connected.push(entry.device)
+    else if (entry.priority === 1) known.push(entry.device)
+    else discovered.push(entry.device)
+  })
+
+  return {
+    connected: sortedByLabel(connected),
+    known: sortedByLabel(known),
+    discovered: sortedByLabel(discovered)
+  }
+}
+
+function sortedByLabel(devices) {
+  var list = toArray(devices)
+  list.sort(function (a, b) { return deviceLabel(a).localeCompare(deviceLabel(b)) })
+  return list
+}
+
+function cloneMap(map) {
+  var next = ({})
+  for (var key in map || {}) next[key] = map[key]
+  return next
+}
+
+function pendingAction(actions, address) {
+  return address && actions && actions[address] ? actions[address] : ""
+}
+
+function pendingKindFor(action) {
+  if (action === "connect") return "connecting"
+  if (action === "pair") return "pairing"
+  if (action === "disconnect") return "disconnecting"
+  if (action === "forget") return "forgetting"
+  return ""
+}
+
+function withPendingAction(actions, address, kind) {
+  var next = cloneMap(actions)
+  var key = String(address || "").toLowerCase()
+  if (!key) return next
+  if (kind) next[key] = kind
+  else delete next[key]
+  return next
+}
+
+// Command output is untrusted text: strip terminal colour sequences and
+// control bytes, collapse whitespace, and cap the length before showing it.
+function cleanError(raw) {
+  var text = String(raw || "")
+  text = text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+  text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, " ")
+  text = text.replace(/\s+/g, " ").trim()
+  if (text.length > 240) text = text.slice(0, 239) + "…"
+  return text
+}
+
+function errorHintKey(message) {
+  var text = String(message || "")
+  if (/AuthenticationFailed|Authentication failed|Auth failed/i.test(text)) {
+    return "hint.pairingMode"
+  }
+  if (/already-connected|Already Connected|ACL Connection Already Exists/i.test(text)) {
+    return "hint.staleConnection"
+  }
+  if (/not available|Page Timeout|Connection timed out|Host is down|page-timeout/i.test(text)) {
+    return "hint.outOfRange"
+  }
+  if (/Operation already in progress|In Progress/i.test(text)) {
+    return "hint.inProgress"
+  }
+  if (/not found|No such device/i.test(text)) {
+    return "hint.notFound"
+  }
+  if (/Blocked|blocked/i.test(text)) {
+    return "hint.blocked"
+  }
+  return ""
+}
+
+function nodeProps(node) {
+  return node && node.ready && node.properties ? node.properties : {}
+}
+
+function nodeText(node) {
+  var props = nodeProps(node)
+  return [
+    node ? node.name : "",
+    node ? node.description : "",
+    node ? node.nickname : "",
+    node ? node.nick : "",
+    props["node.name"],
+    props["node.description"],
+    props["node.nick"],
+    props["device.name"],
+    props["device.description"],
+    props["device.product.name"],
+    props["device.alias"],
+    props["device.string"],
+    props["api.bluez5.address"],
+    props["bluez5.address"],
+    props["media.name"]
+  ].join(" ").toLowerCase()
+}
+
+function bluetoothSinkMatches(node, device) {
+  if (!node || !node.isSink || node.isStream || !device) return false
+
+  var address = normalizedAddress(device.address)
+  var text = nodeText(node)
+  if (address !== "" && normalizedAddress(text).indexOf(address) !== -1) return true
+
+  var label = deviceLabel(device).toLowerCase()
+  return label !== "" && text.indexOf(label) !== -1
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    toArray: toArray,
+    deviceLabel: deviceLabel,
+    isUuidLike: isUuidLike,
+    isAddressLike: isAddressLike,
+    normalizedAddress: normalizedAddress,
+    hasHumanName: hasHumanName,
+    rowKey: rowKey,
+    deviceRow: deviceRow,
+    rows: rows,
+    deviceLists: deviceLists,
+    sortedByLabel: sortedByLabel,
+    cloneMap: cloneMap,
+    pendingAction: pendingAction,
+    pendingKindFor: pendingKindFor,
+    withPendingAction: withPendingAction,
+    cleanError: cleanError,
+    errorHintKey: errorHintKey,
+    nodeProps: nodeProps,
+    nodeText: nodeText,
+    bluetoothSinkMatches: bluetoothSinkMatches
+  }
+}

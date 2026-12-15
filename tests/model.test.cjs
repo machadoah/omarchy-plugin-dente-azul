@@ -1,0 +1,118 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+
+const Model = require("../Model.js")
+
+const root = path.join(__dirname, "..")
+
+test("deviceLists classifies connected, paired and discovered devices", () => {
+  const lists = Model.deviceLists([
+    { address: "AA:BB:CC:DD:EE:01", name: "Kuba Mali 2", connected: true },
+    { address: "AA:BB:CC:DD:EE:02", name: "Pebble K380s", paired: true, bonded: true, trusted: true },
+    { address: "AA:BB:CC:DD:EE:03", name: "TV da sala" },
+    { address: "AA:BB:CC:DD:EE:04", name: "AA-BB-CC-DD-EE-04" },
+    { address: "AA:BB:CC:DD:EE:05", name: "00000000-0000-0000-0000-000000000000" }
+  ])
+  assert.deepEqual(lists.connected.map(Model.deviceLabel), ["Kuba Mali 2"])
+  assert.deepEqual(lists.known.map(Model.deviceLabel), ["Pebble K380s"])
+  assert.deepEqual(lists.discovered.map(Model.deviceLabel), ["TV da sala"])
+})
+
+test("a connected copy of a paired device wins over the known copy", () => {
+  const lists = Model.deviceLists([
+    { address: "AA:BB:CC:DD:EE:01", name: "Fone", paired: true, connected: false },
+    { address: "aa:bb:cc:dd:ee:01", name: "Fone", paired: true, connected: true }
+  ])
+  assert.equal(lists.connected.length, 1)
+  assert.equal(lists.known.length, 0)
+})
+
+test("deviceRow keeps only primitives", () => {
+  const row = Model.deviceRow({
+    address: "AA:BB:CC:DD:EE:01",
+    deviceName: "Fone",
+    connected: true,
+    paired: true,
+    batteryAvailable: true,
+    battery: 0.735,
+    someMethod: () => {}
+  })
+  assert.deepEqual(row, {
+    address: "AA:BB:CC:DD:EE:01",
+    name: "",
+    deviceName: "Fone",
+    connected: true,
+    paired: true,
+    bonded: false,
+    trusted: false,
+    state: -1,
+    batteryAvailable: true,
+    battery: 0.735,
+    pairing: false
+  })
+  assert.equal(typeof row.someMethod, "undefined")
+})
+
+test("rowKey and pending maps normalize addresses", () => {
+  const key = Model.rowKey({ address: "AA:BB:CC:DD:EE:01", name: "Fone" })
+  assert.equal(key, "aa:bb:cc:dd:ee:01")
+  const next = Model.withPendingAction({}, "AA:BB:CC:DD:EE:01", Model.pendingKindFor("connect"))
+  assert.equal(Model.pendingAction(next, "aa:bb:cc:dd:ee:01"), "connecting")
+  const cleared = Model.withPendingAction(next, "AA:BB:CC:DD:EE:01", "")
+  assert.deepEqual(cleared, {})
+})
+
+test("cleanError strips ANSI, control bytes and caps length", () => {
+  const raw = "\u001b[0;91mFailed\u001b[0m to pair:\n\tAuthenticationFailed\u0007"
+  assert.equal(Model.cleanError(raw), "Failed to pair: AuthenticationFailed")
+  const long = "x".repeat(400)
+  const cleaned = Model.cleanError(long)
+  assert.equal(cleaned.length, 240)
+  assert.ok(cleaned.endsWith("…"))
+  assert.equal(Model.cleanError(null), "")
+})
+
+test("cleanError keeps markup-shaped output as literal text", () => {
+  const raw = "<img src=\"https://example.invalid/tracker\">"
+  assert.equal(Model.cleanError(raw), raw)
+})
+
+test("errorHintKey maps common Bluetooth failures", () => {
+  assert.equal(Model.errorHintKey("Failed to pair: org.bluez.Error.AuthenticationFailed"), "hint.pairingMode")
+  assert.equal(Model.errorHintKey("br-connection-already-connected"), "hint.staleConnection")
+  assert.equal(Model.errorHintKey("Organisation BlueZ reported: br-connection-page-timeout"), "hint.outOfRange")
+  assert.equal(Model.errorHintKey("Operation already in progress (114)"), "hint.inProgress")
+  assert.equal(Model.errorHintKey("Device 34:8E not found"), "hint.notFound")
+  assert.equal(Model.errorHintKey("something unexpected"), "")
+})
+
+test("bluetoothSinkMatches finds the matching pipewire sink", () => {
+  const sink = {
+    isSink: true,
+    isStream: false,
+    ready: true,
+    name: "bluez_output.34_8E_1C_23_89_D8.1",
+    properties: { "api.bluez5.address": "34:8E:1C:23:89:D8" }
+  }
+  assert.equal(Model.bluetoothSinkMatches(sink, { address: "34:8E:1C:23:89:D8", name: "Kuba Mali 2" }), true)
+  assert.equal(Model.bluetoothSinkMatches(sink, { address: "11:22:33:44:55:66", name: "Outro" }), false)
+  assert.equal(Model.bluetoothSinkMatches({ ...sink, isStream: true }, { address: "34:8E:1C:23:89:D8" }), false)
+})
+
+test("all i18n catalogs share the English key set", () => {
+  const en = JSON.parse(fs.readFileSync(path.join(root, "i18n/en.json"), "utf8"))
+  for (const locale of ["pt-BR", "pt"]) {
+    const catalog = JSON.parse(fs.readFileSync(path.join(root, `i18n/${locale}.json`), "utf8"))
+    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(en).sort(), `${locale} keys`)
+    for (const [key, value] of Object.entries(catalog)) {
+      if (typeof value === "object") {
+        assert.ok(value.other, `${locale}/${key} has plural "other"`)
+        assert.equal(typeof value.other, "string")
+      } else {
+        assert.equal(typeof value, "string", `${locale}/${key}`)
+      }
+    }
+  }
+})
