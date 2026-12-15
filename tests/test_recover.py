@@ -40,21 +40,26 @@ class PowerCycleTests(unittest.TestCase):
 
         def fake_bt(*args, timeout=12):
             calls.append(args)
-            return mock.Mock(stdout="", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
 
         with mock.patch.object(recover, "is_powered", side_effect=[True]), \
              mock.patch.object(recover, "bluetoothctl", side_effect=fake_bt), \
-             mock.patch.object(recover, "wait_powered", side_effect=[True, True]):
+             mock.patch.object(recover, "power_state", return_value="off"), \
+             mock.patch.object(recover, "wait_powered", side_effect=[True, True]), \
+             mock.patch.object(recover.time, "sleep"):
             ok, error = recover.power_cycle()
         self.assertTrue(ok)
         self.assertEqual(error, "")
-        self.assertEqual(calls[0], ("power", "off"))
-        self.assertEqual(calls[1], ("power", "on"))
+        self.assertEqual(calls, [("power", "off"), ("power", "on")])
 
     def test_power_cycle_reports_failed_power_on(self):
+        waits = iter([True] + [False] * 6)
+
         with mock.patch.object(recover, "is_powered", return_value=True), \
              mock.patch.object(recover, "bluetoothctl", return_value=mock.Mock(returncode=1, stdout="", stderr="boom")), \
-             mock.patch.object(recover, "wait_powered", side_effect=[True, False]):
+             mock.patch.object(recover, "power_state", return_value="off"), \
+             mock.patch.object(recover, "wait_powered", side_effect=lambda *_: next(waits)), \
+             mock.patch.object(recover.time, "sleep"):
             ok, error = recover.power_cycle()
         self.assertFalse(ok)
         self.assertIn("boom", error)
@@ -68,10 +73,45 @@ class PowerCycleTests(unittest.TestCase):
 
         with mock.patch.object(recover, "is_powered", return_value=False), \
              mock.patch.object(recover, "bluetoothctl", side_effect=fake_bt), \
-             mock.patch.object(recover, "wait_powered", return_value=True):
+             mock.patch.object(recover, "power_state", return_value="off"), \
+             mock.patch.object(recover, "wait_powered", return_value=True), \
+             mock.patch.object(recover.time, "sleep"):
             ok, _ = recover.power_cycle()
         self.assertTrue(ok)
         self.assertEqual(calls, [("power", "on")])
+
+    def test_power_cycle_retries_power_on_after_failed_attempt(self):
+        calls = []
+
+        def fake_bt(*args, timeout=12):
+            calls.append(args)
+            if args == ("power", "on") and calls.count(("power", "on")) == 1:
+                return mock.Mock(
+                    returncode=1,
+                    stdout="[CHG] Controller E8:FB:1C:5E:A6:E4 PowerState: off-enabling\n",
+                    stderr="Failed to set power on: org.bluez.Error.Failed\n",
+                )
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        waits = iter([True, False, True])
+        with mock.patch.object(recover, "is_powered", side_effect=[True]), \
+             mock.patch.object(recover, "bluetoothctl", side_effect=fake_bt), \
+             mock.patch.object(recover, "power_state", return_value="off"), \
+             mock.patch.object(recover, "wait_powered", side_effect=lambda *_: next(waits)), \
+             mock.patch.object(recover.time, "sleep"):
+            ok, error = recover.power_cycle()
+        self.assertTrue(ok)
+        self.assertEqual(error, "")
+        self.assertEqual(calls.count(("power", "on")), 2)
+        self.assertEqual(calls[0], ("power", "off"))
+
+    def test_error_message_prefers_the_failure_line(self):
+        raw = (
+            "[CHG] Controller E8:FB:1C:5E:A6:E4 PowerState: off-enabling\n"
+            "Failed to set power on: org.bluez.Error.Failed\n"
+        )
+        self.assertEqual(recover.error_message(raw), "Failed to set power on: org.bluez.Error.Failed")
+        self.assertEqual(recover.error_message("plain text"), "plain text")
 
 
 class ReconnectTests(unittest.TestCase):

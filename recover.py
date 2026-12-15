@@ -81,6 +81,15 @@ def output_of(proc):
     return clean((proc.stdout or "") + " " + (proc.stderr or ""))
 
 
+def error_message(raw):
+    text = ANSI_RE.sub("", str(raw or "")).replace("\r", "")
+    lines = [clean(line) for line in text.splitlines() if clean(line)]
+    for line in reversed(lines):
+        if re.search(r"Failed|Error|timed out|not available|Authentication|not found", line, re.I):
+            return line[:240]
+    return clean(raw)
+
+
 def parse_connected(output):
     devices = []
     seen = set()
@@ -128,6 +137,13 @@ def is_powered():
     return bool(re.search(r"^\s*Powered:\s*yes\s*$", text, re.MULTILINE))
 
 
+def power_state():
+    proc = bluetoothctl("show", timeout=6)
+    text = ANSI_RE.sub("", (proc.stdout or "") + "\n" + (proc.stderr or ""))
+    match = re.search(r"^\s*PowerState:\s*(\S+)\s*$", text, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
 def wait_powered(target, seconds):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -140,12 +156,26 @@ def wait_powered(target, seconds):
 def power_cycle():
     if is_powered():
         proc = bluetoothctl("power", "off", timeout=10)
-        if not wait_powered(False, 6):
-            return False, output_of(proc) or "adapter did not power off"
-    proc = bluetoothctl("power", "on", timeout=10)
-    if not wait_powered(True, 8):
-        return False, output_of(proc) or "adapter did not power on"
-    return True, ""
+        if not wait_powered(False, 8):
+            return False, error_message((proc.stdout or "") + "\n" + (proc.stderr or "")) or "adapter did not power off"
+        # Wait for the controller to finish its power-down transition before
+        # asking it back on; asking during off-disabling fails with
+        # org.bluez.Error.Failed.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if power_state() in ("", "off", "off-blocked"):
+                break
+            time.sleep(0.25)
+        time.sleep(0.6)
+
+    last_error = ""
+    for _ in range(6):
+        proc = bluetoothctl("power", "on", timeout=10)
+        if wait_powered(True, 3):
+            return True, ""
+        last_error = error_message((proc.stdout or "") + "\n" + (proc.stderr or "")) or "adapter did not power on"
+        time.sleep(1.0)
+    return False, last_error
 
 
 def scan(seconds=5):
@@ -177,8 +207,9 @@ def reconnect_device(device, timeout=RECONNECT_TIMEOUT):
                 "attempts": attempts,
                 "error": "",
             }
-        if out:
-            last_error = out
+        message = error_message((proc.stdout or "") + "\n" + (proc.stderr or ""))
+        if message:
+            last_error = message
         time.sleep(1.0)
     return {
         "address": address,
@@ -218,11 +249,11 @@ def perform_target(address, action):
     scan_seconds = 5 if action == "pair" else 3
     scan(scan_seconds)
     proc = run(["omarchy-bluetooth", action, "--", address], timeout=TARGET_TIMEOUT)
-    err = clean((proc.stderr or "") + " " + (proc.stdout or ""))
+    err = error_message((proc.stderr or "") + "\n" + (proc.stdout or ""))
     if proc.returncode != 0 and re.search(r"not available|not found|timed out pairing", err, re.I):
         scan(4)
         proc = run(["omarchy-bluetooth", action, "--", address], timeout=TARGET_TIMEOUT)
-        err = clean((proc.stderr or "") + " " + (proc.stdout or ""))
+        err = error_message((proc.stderr or "") + "\n" + (proc.stdout or ""))
     ok = proc.returncode == 0
     return {
         "address": address,
