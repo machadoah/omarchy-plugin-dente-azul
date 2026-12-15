@@ -40,6 +40,27 @@ painel mostra a mensagem e uma dica de como resolver.
 
 ## Instalação
 
+Instalação direto do repositório remoto, pelo próprio CLI do Omarchy:
+
+```bash
+omarchy plugin add https://github.com/machadoah/dente-azul.git --enable
+```
+
+O plugin entra na barra; se quiser garantir a posição:
+
+```bash
+omarchy bar put dente-azul --section right
+```
+
+O Omarchy já traz um widget de Bluetooth padrão (`omarchy.bluetooth`). Para
+ficar só com o Dente Azul e evitar dois ícones na barra, desative o padrão:
+
+```bash
+omarchy plugin disable omarchy.bluetooth
+```
+
+(Para voltar ao widget padrão depois: `omarchy plugin enable omarchy.bluetooth`.)
+
 Para instalar a partir deste repositório local (o validador do Omarchy recusa
 symlinks dentro da pasta de plugins, então o `make install` copia os arquivos):
 
@@ -56,10 +77,11 @@ Se o plugin não aparecer, recarregue os plugins:
 omarchy-shell shell reloadPlugins
 ```
 
-Para publicar como plugin git, use o próprio CLI do Omarchy:
+Em atualizações de código do `Panel.qml`, se o painel continuar mostrando a
+versão antiga (o hot reload pode manter o QML em cache), reinicie o shell:
 
 ```bash
-omarchy plugin add https://seu-repositorio/dente-azul.git --enable
+omarchy restart shell
 ```
 
 ## Uso
