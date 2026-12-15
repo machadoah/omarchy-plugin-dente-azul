@@ -172,6 +172,63 @@ function errorHintKey(message) {
   return ""
 }
 
+// Connection failures that usually mean a stale controller link rather than a
+// user mistake: retrying after an adapter reset is the automatic default.
+function shouldAutoRecover(message) {
+  var text = String(message || "")
+  return /AuthenticationFailed|Authentication failed|already-connected|Already Connected|ACL Connection Already Exists|Operation already in progress/i.test(text)
+}
+
+function recoveryEntries(items) {
+  if (!Array.isArray(items)) return []
+  var out = []
+  for (var i = 0; i < items.length && i < 64; i++) {
+    var item = items[i]
+    if (!item || typeof item !== "object") continue
+    var address = isAddressLike(item.address) ? String(item.address).toUpperCase() : ""
+    var label = cleanError(item.label || "") || address
+    if (!address && !label) continue
+    out.push({ address: address, label: label, error: cleanError(item.error || "") })
+  }
+  return out
+}
+
+// Parse and sanitize the JSON line printed by recover.py.
+function parseRecoveryResult(raw) {
+  var lines = String(raw || "").trim().split("\n")
+  if (lines.length === 0) return null
+  var last = lines[lines.length - 1].trim()
+  if (last === "") return null
+  var data
+  try {
+    data = JSON.parse(last)
+  } catch (e) {
+    return null
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null
+
+  var target = null
+  if (data.target && typeof data.target === "object" && !Array.isArray(data.target)) {
+    var action = data.target.action === "pair" ? "pair" : (data.target.action === "connect" ? "connect" : "")
+    target = {
+      address: isAddressLike(data.target.address) ? String(data.target.address).toUpperCase() : "",
+      action: action,
+      ok: data.target.ok === true,
+      label: cleanError(data.target.label || ""),
+      error: cleanError(data.target.error || "")
+    }
+  }
+
+  return {
+    ok: data.ok === true,
+    reset: data.reset === true,
+    error: cleanError(data.error || ""),
+    reconnected: recoveryEntries(data.reconnected),
+    failed: recoveryEntries(data.failed),
+    target: target
+  }
+}
+
 function nodeProps(node) {
   return node && node.ready && node.properties ? node.properties : {}
 }
@@ -227,6 +284,8 @@ if (typeof module !== "undefined") {
     withPendingAction: withPendingAction,
     cleanError: cleanError,
     errorHintKey: errorHintKey,
+    shouldAutoRecover: shouldAutoRecover,
+    parseRecoveryResult: parseRecoveryResult,
     nodeProps: nodeProps,
     nodeText: nodeText,
     bluetoothSinkMatches: bluetoothSinkMatches

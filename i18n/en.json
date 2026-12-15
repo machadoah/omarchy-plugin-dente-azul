@@ -58,5 +58,21 @@
   "hint.inProgress": "Another connection attempt is in progress. Wait a moment and try again.",
   "hint.notFound": "Device not found. Scan again while it is in pairing mode.",
   "hint.blocked": "The device is blocked in the system.",
-  "hint.keys": "Enter: connect/disconnect · x: forget · r: scan · b: power · Esc: close"
+  "hint.keys": "Enter: connect/disconnect · x: forget · r: scan · b: power · R: restart adapter · Esc: close",
+  "status.recovering": "Restarting Bluetooth…",
+  "recover.starting": "Stuck connection detected. Restarting Bluetooth and reconnecting devices…",
+  "recover.done": "Bluetooth restarted.",
+  "recover.resetFailed": "Could not restart Bluetooth: %1",
+  "recover.resetFailedNoMsg": "Could not restart Bluetooth.",
+  "recover.reconnected": {
+    "one": "Reconnected: %1",
+    "other": "Reconnected: %1"
+  },
+  "recover.notReconnected": {
+    "one": "Did not reconnect: %1",
+    "other": "Did not reconnect: %1"
+  },
+  "verb.recover": "restart Bluetooth",
+  "reset.action": "Restart adapter & reconnect",
+  "reset.confirm": "Press again to restart Bluetooth. Connected devices will briefly disconnect and then reconnect."
 }

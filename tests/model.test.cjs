@@ -88,6 +88,40 @@ test("errorHintKey maps common Bluetooth failures", () => {
   assert.equal(Model.errorHintKey("something unexpected"), "")
 })
 
+test("shouldAutoRecover matches stale-link pairing failures", () => {
+  assert.equal(Model.shouldAutoRecover("Failed to pair: org.bluez.Error.AuthenticationFailed"), true)
+  assert.equal(Model.shouldAutoRecover("br-connection-already-connected"), true)
+  assert.equal(Model.shouldAutoRecover("ACL Connection Already Exists (0x0b)"), true)
+  assert.equal(Model.shouldAutoRecover("Operation already in progress"), true)
+  assert.equal(Model.shouldAutoRecover("Device not found"), false)
+  assert.equal(Model.shouldAutoRecover(""), false)
+})
+
+test("parseRecoveryResult sanitizes recover.py output", () => {
+  const result = Model.parseRecoveryResult(JSON.stringify({
+    ok: true,
+    reset: true,
+    error: "",
+    reconnected: [{ address: "d4:b3:35:93:e2:78", label: "Pebble K380s", error: "" }],
+    failed: [{ address: "bad", label: "Mouse", error: "\u001b[0;91mtimeout\u001b[0m" }],
+    target: { address: "34:8E:1C:23:89:D8", action: "pair", ok: true, label: "Kuba Mali 2", error: "" }
+  }))
+  assert.equal(result.ok, true)
+  assert.equal(result.reset, true)
+  assert.equal(result.reconnected[0].address, "D4:B3:35:93:E2:78")
+  assert.equal(result.failed[0].address, "")
+  assert.equal(result.failed[0].error, "timeout")
+  assert.equal(result.target.action, "pair")
+  assert.equal(result.target.label, "Kuba Mali 2")
+})
+
+test("parseRecoveryResult rejects malformed or non-object output", () => {
+  assert.equal(Model.parseRecoveryResult("not json"), null)
+  assert.equal(Model.parseRecoveryResult("[1,2,3]"), null)
+  assert.equal(Model.parseRecoveryResult(""), null)
+  assert.equal(Model.parseRecoveryResult('{"ok":false,"reset":false}').reset, false)
+})
+
 test("bluetoothSinkMatches finds the matching pipewire sink", () => {
   const sink = {
     isSink: true,

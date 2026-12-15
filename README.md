@@ -21,6 +21,14 @@ painel mostra a mensagem e uma dica de como resolver.
   - troca automática da saída de áudio para o fone ao conectar.
 - **Diagnóstico de falhas**: executa `omarchy-bluetooth` e captura a saída,
   mostrando o erro limpo e uma dica traduzida para os casos comuns.
+- **Recuperação automática do adaptador**: quando conectar/parear falha com
+  `AuthenticationFailed`, `already-connected` ou `ACL Connection Already
+  Exists` (link fantasma no controlador Bluetooth), o plugin, por padrão,
+  reinicia o adaptador (`power off`/`on`), reconecta sozinho todos os
+  dispositivos que estavam conectados antes do reset (tentando em paralelo por
+  até ~35s) e repete a ação original uma vez. Também há a ação manual
+  **Reiniciar adaptador e reconectar** (com confirmação em dois cliques ou
+  tecla `R`).
 - **i18n**: inglês, português (pt e pt-BR), seguindo o idioma do Omarchy.
 
 ## Instalação
@@ -55,12 +63,13 @@ omarchy plugin add https://seu-repositorio/dente-azul.git --enable
 - **x/Delete**: esquece o dispositivo (pede confirmação).
 - **r**: reinicia a busca.
 - **b**: liga/desliga o Bluetooth (pede confirmação se houver conectados).
+- **R**: reinicia o adaptador e reconecta os dispositivos (pede confirmação).
 - **Esc**: fecha o painel.
 
 ## Testes
 
 ```bash
-node tests/model.test.cjs
+make test
 ```
 
 ## Estrutura
@@ -68,9 +77,10 @@ node tests/model.test.cjs
 ```
 manifest.json       manifesto do plugin (id: dente-azul)
 Panel.qml           widget da barra + painel
-Model.js            funções puras de classificação e tratamento de erros
+Model.js            funções puras de classificação, erros e resultado da recuperação
+recover.py          reinicia o adaptador e reconecta os dispositivos que estavam conectados
 i18n/               catálogos en, pt e pt-BR
-tests/              testes de Model.js e dos catálogos
+tests/              testes de Model.js, dos catálogos e do recover.py
 ```
 
 ## Licença

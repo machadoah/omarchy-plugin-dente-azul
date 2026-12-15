@@ -18,6 +18,8 @@ Panel {
   moduleName: "dente-azul"
   ipcTarget: "dente-azul"
 
+  readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
+
   Commons.Translations { id: i18n; directory: Qt.resolvedUrl("i18n") }
   readonly property var tr: i18n
 
@@ -52,7 +54,11 @@ Panel {
   // { kind: "ok" | "error" | "warn", text, hint }
   property var feedback: null
   property bool confirmPowerOff: false
+  property bool confirmReset: false
   property string armedForgetKey: ""
+  // Throttle automatic adapter recovery so a genuine pairing-mode failure does
+  // not power-cycle the radio on every repeated click.
+  property double lastRecoveryAt: 0
 
   // Discovery ownership: set when this panel starts discovery (or opens onto a
   // session already running) and settled once BlueZ confirms it stopped.
@@ -70,7 +76,7 @@ Panel {
     : "transparent"
   readonly property color errorColor: bar ? bar.urgent : Commons.Color.accent
 
-  readonly property bool busy: actionProcess.running || powerProcess.running
+  readonly property bool busy: actionProcess.running || powerProcess.running || recoverProcess.running
 
   readonly property string icon: {
     if (!adapter) return ""
@@ -257,6 +263,92 @@ Panel {
     powerProcess.running = true
   }
 
+  function requestAdapterReset() {
+    if (busy) return
+    if (!confirmReset) {
+      confirmReset = true
+      resetConfirmTimer.restart()
+      setFeedback("warn", root.tr.t("reset.confirm"))
+      return
+    }
+    confirmReset = false
+    resetConfirmTimer.stop()
+    startRecovery("", "", "")
+  }
+
+  // Power-cycle the adapter, reconnect everything that was connected before,
+  // and optionally retry the target action once the radio is clean again.
+  function startRecovery(address, action, name) {
+    if (recoverProcess.running) return
+    lastRecoveryAt = Date.now()
+    confirmReset = false
+    resetConfirmTimer.stop()
+    feedback = { kind: "warn", text: root.tr.t("recover.starting"), hint: "" }
+    if (address) {
+      pendingActions = Model.withPendingAction(pendingActions, address, "recovering")
+    }
+    recoverProcess.targetAddress = address || ""
+    recoverProcess.targetAction = action || ""
+    recoverProcess.targetName = name || ""
+    var args = ["python3", "-I", root.pluginDir + "/recover.py"]
+    if (address && (action === "pair" || action === "connect")) {
+      args.push("--target")
+      args.push(String(address))
+      args.push("--action")
+      args.push(String(action))
+    }
+    recoverProcess.command = args
+    recoverProcess.running = true
+  }
+
+  function finishRecovery(result, fallbackName) {
+    if (!result || !result.reset) {
+      var errText = result && result.error ? result.error : ""
+      var msg = errText !== ""
+        ? root.tr.t("recover.resetFailed").arg(errText)
+        : root.tr.t("recover.resetFailedNoMsg")
+      root.setFeedback("error", msg, "")
+      return
+    }
+
+    var reconnectedNames = []
+    var failedNames = []
+    var i
+    for (i = 0; i < result.reconnected.length; i++) {
+      reconnectedNames.push(result.reconnected[i].label || result.reconnected[i].address)
+    }
+    for (i = 0; i < result.failed.length; i++) {
+      failedNames.push(result.failed[i].label || result.failed[i].address)
+    }
+
+    var hints = []
+    if (reconnectedNames.length > 0) {
+      hints.push(root.tr.tn("recover.reconnected", reconnectedNames.length).arg(reconnectedNames.join(", ")))
+    }
+    if (failedNames.length > 0) {
+      hints.push(root.tr.tn("recover.notReconnected", failedNames.length).arg(failedNames.join(", ")))
+    }
+    var hint = hints.join(" · ")
+
+    var target = result.target
+    if (target) {
+      var name = target.label || fallbackName || target.address
+      if (target.ok) {
+        root.setFeedback("ok", root.successText(target.action, name), hint)
+      } else {
+        var failure = root.failureText("verb." + target.action, target.error)
+        var combinedHint = failure.hint !== ""
+          ? (hint !== "" ? failure.hint + " · " + hint : failure.hint)
+          : hint
+        root.setFeedback("error", failure.text, combinedHint)
+      }
+      return
+    }
+
+    if (result.ok) root.setFeedback("ok", root.tr.t("recover.done"), hint)
+    else root.setFeedback("error", root.tr.t("recover.resetFailedNoMsg"), hint)
+  }
+
   function scheduleAudioSwitch(address) {
     pendingAudioAddress = String(address || "").toLowerCase()
     pendingAudioAttempts = 0
@@ -307,10 +399,12 @@ Panel {
       selectedKey = ""
       cursorActive = false
       confirmPowerOff = false
+      confirmReset = false
       armedForgetKey = ""
       feedback = null
     } else {
       confirmPowerOff = false
+      confirmReset = false
       armedForgetKey = ""
     }
   }
@@ -391,6 +485,13 @@ Panel {
   }
 
   Timer {
+    id: resetConfirmTimer
+    interval: 4000
+    repeat: false
+    onTriggered: root.confirmReset = false
+  }
+
+  Timer {
     id: audioSwitchTimer
     interval: 500
     repeat: false
@@ -420,9 +521,45 @@ Panel {
         var okText = root.successText(action, name)
         if (okText !== "") root.setFeedback("ok", okText)
       } else {
-        var failure = root.failureText("verb." + action, rawErr || rawOut)
+        var rawMessage = rawErr || rawOut
+        // Default recovery: a stale controller link surfaces as
+        // AuthenticationFailed/already-connected. Reset the radio, reconnect
+        // the devices that were connected, then retry this action once.
+        if ((action === "pair" || action === "connect")
+            && Model.shouldAutoRecover(rawMessage)
+            && (Date.now() - root.lastRecoveryAt) > 30000) {
+          root.startRecovery(address, action, name)
+          return
+        }
+        var failure = root.failureText("verb." + action, rawMessage)
         root.setFeedback("error", failure.text, failure.hint)
       }
+    }
+  }
+
+  Process {
+    id: recoverProcess
+    property string targetAddress: ""
+    property string targetAction: ""
+    property string targetName: ""
+    stdout: StdioCollector { id: recoverStdout; waitForEnd: true }
+    stderr: StdioCollector { id: recoverStderr; waitForEnd: true }
+    onExited: function(exitCode) {
+      var address = recoverProcess.targetAddress
+      var name = recoverProcess.targetName || address
+      recoverProcess.targetAddress = ""
+      recoverProcess.targetAction = ""
+      recoverProcess.targetName = ""
+      if (address) root.pendingActions = Model.withPendingAction(root.pendingActions, address, "")
+      var out = String(recoverStdout.text || "")
+      var err = String(recoverStderr.text || "")
+      var parsed = Model.parseRecoveryResult(out)
+      if (!parsed) {
+        var failure = root.failureText("verb.recover", err || out)
+        root.setFeedback("error", failure.text, failure.hint)
+        return
+      }
+      root.finishRecovery(parsed, name)
     }
   }
 
@@ -476,7 +613,8 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onDeleteRequested: if (root.cursorActive) root.deleteSelected()
       onTextKey: function(t, modifiers) {
-        if (t === "r" || t === "R") root.startScan()
+        if (t === "r") root.startScan()
+        else if (t === "R") root.requestAdapterReset()
         else if (t === "b" || t === "B") root.requestPowerToggle()
       }
 
@@ -506,7 +644,7 @@ Panel {
             id: powerSwitch
             visible: !!root.adapter
             checked: !!root.adapter && root.adapter.enabled
-            busy: powerProcess.running
+            busy: root.busy
             foreground: root.bar.foreground
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -737,6 +875,50 @@ Panel {
           width: parent.width
         }
 
+        // ---------- Manual adapter recovery ----------
+        Item {
+          id: resetRow
+          width: parent.width
+          implicitHeight: resetContent.implicitHeight + Style.spacing.rowPaddingX
+
+          MouseArea {
+            id: resetMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: !root.busy
+            cursorShape: root.busy ? Qt.ArrowCursor : Qt.PointingHandCursor
+            onClicked: root.requestAdapterReset()
+          }
+
+          Row {
+            id: resetContent
+            anchors.left: parent.left
+            anchors.leftMargin: Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(8)
+
+            Text {
+              textFormat: Text.PlainText
+              text: "󰑐"
+              color: root.busy ? Qt.darker(root.bar.foreground, 1.6)
+                : (resetMouse.containsMouse ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.3))
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.body
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.tr.t("reset.action")
+              color: root.busy ? Qt.darker(root.bar.foreground, 1.6)
+                : (resetMouse.containsMouse ? Commons.Color.accent : Qt.darker(root.bar.foreground, 1.3))
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
+        }
+
         Text {
           textFormat: Text.PlainText
           text: root.tr.t("hint.keys")
@@ -776,6 +958,7 @@ Panel {
       if (row.pendingKind === "pairing") return root.tr.t("status.pairing")
       if (row.pendingKind === "disconnecting") return root.tr.t("status.disconnecting")
       if (row.pendingKind === "forgetting") return root.tr.t("status.forgetting")
+      if (row.pendingKind === "recovering") return root.tr.t("status.recovering")
       if (row.isConnected) {
         if (row.dev.batteryAvailable) {
           return root.tr.t("battery").arg(Commons.I18n.formatNumber(Math.round(row.dev.battery * 100)))

@@ -58,5 +58,21 @@
   "hint.inProgress": "Outra tentativa de conexão está em andamento. Aguarde um pouco e tente de novo.",
   "hint.notFound": "Dispositivo não encontrado. Procure de novo enquanto ele está em modo de pareamento.",
   "hint.blocked": "O dispositivo está bloqueado no sistema.",
-  "hint.keys": "Enter: conectar/desconectar · x: esquecer · r: procurar · b: ligar/desligar · Esc: fechar"
+  "hint.keys": "Enter: conectar/desconectar · x: esquecer · r: procurar · b: ligar/desligar · R: reiniciar adaptador · Esc: fechar",
+  "status.recovering": "Reiniciando o Bluetooth…",
+  "recover.starting": "Conexão travada detectada. Reiniciando o Bluetooth e reconectando os dispositivos…",
+  "recover.done": "Bluetooth reiniciado.",
+  "recover.resetFailed": "Não foi possível reiniciar o Bluetooth: %1",
+  "recover.resetFailedNoMsg": "Não foi possível reiniciar o Bluetooth.",
+  "recover.reconnected": {
+    "one": "Reconectados: %1",
+    "other": "Reconectados: %1"
+  },
+  "recover.notReconnected": {
+    "one": "Não reconectaram: %1",
+    "other": "Não reconectaram: %1"
+  },
+  "verb.recover": "reiniciar o Bluetooth",
+  "reset.action": "Reiniciar adaptador e reconectar",
+  "reset.confirm": "Pressione de novo para reiniciar o Bluetooth. Os dispositivos conectados vão desconectar por um instante e reconectar."
 }
