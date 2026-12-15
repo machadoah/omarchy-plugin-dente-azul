@@ -91,5 +91,13 @@
   "recover.retrying": "Tentando de novo…",
   "recover.retryingTarget": "Tentando de novo…",
   "recover.retryDone": "Reconectado: %1",
-  "verb.reconnect": "reconectar"
+  "verb.reconnect": "reconectar",
+  "phrase.1": "Desembaraçando fios",
+  "phrase.2": "Transmitindo vikings",
+  "phrase.3": "Mistérios do pareamento",
+  "phrase.4": "Conduzindo headsets",
+  "phrase.5": "Domando rádios",
+  "phrase.6": "Invocando caixas de som",
+  "phrase.7": "Laçando codecs",
+  "phrase.8": "Polindo pacotes"
 }

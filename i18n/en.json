@@ -91,5 +91,13 @@
   "recover.retrying": "Trying again…",
   "recover.retryingTarget": "Trying again…",
   "recover.retryDone": "Reconnected: %1",
-  "verb.reconnect": "reconnect"
+  "verb.reconnect": "reconnect",
+  "phrase.1": "Untangling wires",
+  "phrase.2": "Streaming vikings",
+  "phrase.3": "Pairing mysteries",
+  "phrase.4": "Herding headsets",
+  "phrase.5": "Taming radios",
+  "phrase.6": "Summoning speakers",
+  "phrase.7": "Wrangling codecs",
+  "phrase.8": "Polishing packets"
 }

@@ -126,6 +126,12 @@ Panel {
     return root.tr.t("subtitle.on")
   }
 
+  // Decorative rotating phrases under the live status, like the stock widget.
+  property int phraseIndex: 0
+  readonly property var phraseKeys: ["phrase.1", "phrase.2", "phrase.3", "phrase.4", "phrase.5", "phrase.6", "phrase.7", "phrase.8"]
+  readonly property string activePhrase: root.tr.t(root.phraseKeys[root.phraseIndex % root.phraseKeys.length])
+  readonly property bool rotatingPhrases: adapter !== null && adapter.enabled
+
   readonly property bool showDiscovered: discoveredRows.length > 0 && adapter !== null && adapter.discovering
   readonly property bool isEmpty: connectedRows.length === 0 && knownRows.length === 0 && !showDiscovered
 
@@ -642,6 +648,51 @@ Panel {
   }
 
   Timer {
+    id: phraseTimer
+    interval: 2800
+    repeat: true
+    running: root.opened && root.rotatingPhrases
+    onTriggered: phraseSwap.restart()
+  }
+
+  SequentialAnimation {
+    id: phraseSwap
+    PropertyAnimation {
+      target: panel.loadedContent ? panel.loadedContent.heroPhrase : null
+      property: "opacity"
+      to: 0.0
+      duration: Style.duration(150)
+      easing.type: Easing.OutCubic
+    }
+    ScriptAction {
+      script: root.phraseIndex = (root.phraseIndex + 1) % root.phraseKeys.length
+    }
+    PropertyAnimation {
+      target: panel.loadedContent ? panel.loadedContent.heroPhrase : null
+      property: "opacity"
+      to: 1.0
+      duration: Style.duration(200)
+      easing.type: Easing.OutCubic
+    }
+  }
+
+  Connections {
+    target: root
+    function onRotatingPhrasesChanged() {
+      if (!root.rotatingPhrases) {
+        phraseSwap.stop()
+        if (panel.loadedContent) panel.loadedContent.heroPhrase.opacity = 1.0
+      }
+    }
+    function onOpenedChanged() {
+      if (!root.opened) {
+        phraseSwap.stop()
+        if (panel.loadedContent) panel.loadedContent.heroPhrase.opacity = 1.0
+      }
+    }
+  }
+
+  Timer {
     id: resetConfirmTimer
     interval: 4000
     repeat: false
@@ -767,6 +818,7 @@ Panel {
 
     content: PanelKeyCatcher {
       id: keyCatcher
+      property alias heroPhrase: heroPhrase
       implicitHeight: column.implicitHeight
       anchors.fill: parent
       onMoveRequested: function(dx, dy) {
@@ -847,6 +899,18 @@ Panel {
               textFormat: Text.PlainText
               text: root.subtitle
               color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            Text {
+              id: heroPhrase
+              textFormat: Text.PlainText
+              visible: root.rotatingPhrases
+              text: root.activePhrase
+              color: Qt.darker(root.bar.foreground, 1.55)
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideRight

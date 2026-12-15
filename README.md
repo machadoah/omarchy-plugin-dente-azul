@@ -46,7 +46,7 @@ reinicia o adaptador e reconecta seus dispositivos em fila.
 | **Reiniciar adaptador e reconectar (manual, tecla R)** | ❌ | ✅ |
 | **Confirmação antes de desligar com dispositivos conectados** | ❌ | ✅ |
 | Clique direito no ícone liga/desliga direto | ✅ | ❌ (abre o painel; desligar pede confirmação) |
-| Frases/status animados no cabeçalho do painel | ✅ | ❌ (mostra o status direto) |
+| Frases rotativas decorativas abaixo do status | ✅ | ✅ |
 | Traduções | ✅ (catálogo do Omarchy) | ✅ (en, pt e pt-BR) |
 
 > O Dente Azul usa o mesmo `omarchy-bluetooth` por baixo. Desative o widget
@@ -82,6 +82,9 @@ reinicia o adaptador e reconecta seus dispositivos em fila.
   O último ciclo fica registrado em `~/.local/state/dente-azul/recovery.log`.
   Também há a ação manual **Reiniciar adaptador e reconectar** (confirmação em
   dois cliques ou tecla `R`).
+- **Frases rotativas**: abaixo do status aparece uma frase decorativa que troca
+  a cada ~2,8s com fade (como no widget padrão), só enquanto o Bluetooth está
+  ligado e o painel aberto.
 - **i18n**: inglês, português (pt e pt-BR), seguindo o idioma do Omarchy.
 
 ## Instalação
