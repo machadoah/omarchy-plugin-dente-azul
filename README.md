@@ -1,11 +1,57 @@
 # Dente Azul
 
-Centro de controle de Bluetooth para a barra do [Omarchy](https://omarchy.org/).
+**Centro de controle de Bluetooth para a barra do [Omarchy](https://omarchy.org/).**
 
-O plugin `dente-azul` mostra o estado do adaptador na barra e abre um painel
-para gerenciar seus dispositivos, com feedback real de cada ação — quando algo
-falha (pareamento recusado, dispositivo fora de alcance, conexão travada), o
-painel mostra a mensagem e uma dica de como resolver.
+O Dente Azul vai além de conectar e desconectar: quando algo falha — pareamento
+recusado, dispositivo fora de alcance ou conexão travada no controlador
+Bluetooth — ele mostra o erro de verdade, explica como resolver e, por padrão,
+reinicia o adaptador e reconecta seus dispositivos em fila.
+
+### Por que usar o Dente Azul?
+
+- **Diagnóstico de verdade**: o widget padrão dispara os comandos sem ouvir a
+  resposta; o Dente Azul captura a saída e o código de saída do
+  `omarchy-bluetooth`, limpa a mensagem e mostra uma dica traduzida para os
+  erros mais comuns (`AuthenticationFailed`, `already-connected`, fora de
+  alcance, dispositivo bloqueado etc.).
+- **Recuperação automática de conexão travada**: erros típicos de link fantasma
+  no controlador disparam o reset do adaptador e a reconexão automática.
+- **Fila de reconexão visível**: os dispositivos voltam um por vez, com
+  prioridade para teclado e mouse, com estado ao vivo e botão de tentar de novo
+  por item.
+- **Segurança nas ações destrutivas**: desligar o Bluetooth com dispositivos
+  conectados e esquecer um pareamento pedem confirmação em dois cliques.
+- **Endereços BLE rotacionados**: depois de um reset, o teclado/mouse que troca
+  de endereço é encontrado de novo pelo nome entre os dispositivos
+  pareados/conhecidos.
+
+### Dente Azul vs widget padrão (`omarchy.bluetooth`)
+
+| Recurso | `omarchy.bluetooth` (padrão) | Dente Azul |
+|---|:---:|:---:|
+| Ícone de estado na barra (desligado / ligado / conectado) | ✅ | ✅ |
+| Ligar/desligar Bluetooth | ✅ | ✅ (confirma se há conectados) |
+| Lista de conectados, pareados e disponíveis | ✅ | ✅ |
+| Conectar, desconectar e parear pelo painel | ✅ | ✅ |
+| Bateria dos dispositivos conectados | ✅ | ✅ |
+| Busca automática enquanto o painel está aberto | ✅ | ✅ |
+| Troca automática da saída de áudio ao conectar | ✅ | ✅ |
+| Navegação por teclado | ✅ | ✅ (Enter, ↑/↓ ou j/k, x, r, b, R, Esc) |
+| Esquecer dispositivo | ✅ (imediato) | ✅ (confirmação em 2 cliques) |
+| **Feedback do erro com dica de solução** | ❌ | ✅ |
+| **Reinício automático do adaptador em conexão travada** | ❌ | ✅ |
+| **Fila de reconexão ao vivo (teclado → mouse → outros → alvo)** | ❌ | ✅ |
+| **Tentar de novo por item da fila** | ❌ | ✅ |
+| **Segue endereços BLE rotacionados pelo nome** | ❌ | ✅ |
+| **Reiniciar adaptador e reconectar (manual, tecla R)** | ❌ | ✅ |
+| **Confirmação antes de desligar com dispositivos conectados** | ❌ | ✅ |
+| Clique direito no ícone liga/desliga direto | ✅ | ❌ (abre o painel; desligar pede confirmação) |
+| Frases/status animados no cabeçalho do painel | ✅ | ❌ (mostra o status direto) |
+| Traduções | ✅ (catálogo do Omarchy) | ✅ (en, pt e pt-BR) |
+
+> O Dente Azul usa o mesmo `omarchy-bluetooth` por baixo. Desative o widget
+> padrão (`omarchy plugin disable omarchy.bluetooth`) para não ficar com dois
+> ícones na barra.
 
 ## Recursos
 
