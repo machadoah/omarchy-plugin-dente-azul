@@ -1,10 +1,10 @@
 {
   "title": "Dente Azul",
-  "tooltip.off": "Bluetooth off",
-  "tooltip.on": "Bluetooth on",
+  "tooltip.off": "Dente Azul — Bluetooth off",
+  "tooltip.on": "Dente Azul — Bluetooth on",
   "tooltip.connected": {
-    "one": "Bluetooth — %1 device connected",
-    "other": "Bluetooth — %1 devices connected"
+    "one": "Dente Azul — %1 device connected",
+    "other": "Dente Azul — %1 devices connected"
   },
   "subtitle.off": "Bluetooth off",
   "subtitle.on": "Bluetooth on",

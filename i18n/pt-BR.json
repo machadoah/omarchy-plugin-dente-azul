@@ -1,10 +1,10 @@
 {
   "title": "Dente Azul",
-  "tooltip.off": "Bluetooth desligado",
-  "tooltip.on": "Bluetooth ligado",
+  "tooltip.off": "Dente Azul — Bluetooth desligado",
+  "tooltip.on": "Dente Azul — Bluetooth ligado",
   "tooltip.connected": {
-    "one": "Bluetooth — %1 dispositivo conectado",
-    "other": "Bluetooth — %1 dispositivos conectados"
+    "one": "Dente Azul — %1 dispositivo conectado",
+    "other": "Dente Azul — %1 dispositivos conectados"
   },
   "subtitle.off": "Bluetooth desligado",
   "subtitle.on": "Bluetooth ligado",
