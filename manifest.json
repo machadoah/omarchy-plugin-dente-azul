@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.machadoah.omarchy-plugin-dente-azul",
   "name": "Dente Azul",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "machadoah",
   "license": "MIT",
   "description": "Bluetooth control center for the Omarchy bar: power, scanning, pairing, connect/disconnect, forget, battery, and clear error feedback",

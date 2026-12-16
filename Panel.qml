@@ -25,7 +25,7 @@ Panel {
 
   // Version shown in the panel footer, read from the plugin manifest so it
   // stays in sync with the released version.
-  property string version: "1.0.0"
+  property string version: "2.0.0"
 
   FileView {
     id: manifestFile
