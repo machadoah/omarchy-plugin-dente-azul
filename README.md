@@ -92,7 +92,7 @@ reinicia o adaptador e reconecta seus dispositivos em fila.
 Instalação direto do repositório remoto, pelo próprio CLI do Omarchy:
 
 ```bash
-omarchy plugin add https://github.com/machadoah/dente-azul.git --enable
+omarchy plugin add https://github.com/machadoah/omarchy-plugin-dente-azul.git --enable
 ```
 
 O plugin entra na barra; se quiser garantir a posição:
@@ -114,7 +114,7 @@ Para instalar a partir deste repositório local (o validador do Omarchy recusa
 symlinks dentro da pasta de plugins, então o `make install` copia os arquivos):
 
 ```bash
-cd ~/Projects/dente-azul
+cd ~/Projects/omarchy-plugin-dente-azul
 make install
 omarchy plugin enable dente-azul
 omarchy bar put dente-azul --section right
