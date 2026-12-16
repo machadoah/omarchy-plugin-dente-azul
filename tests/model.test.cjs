@@ -200,6 +200,21 @@ test("audioCodecForDevice returns empty when no codec property", () => {
   assert.equal(Model.audioCodecForDevice({ address: "11:22:33:44:55:66" }, [sink]), "")
 })
 
+test("parseRssiFromBluetoothctlInfo extracts RSSI", () => {
+  const info = "Device AA:BB:CC:DD:EE:01\n\tName: Fone\n\tRSSI: -42\n\tConnected: yes\n"
+  assert.equal(Model.parseRssiFromBluetoothctlInfo(info), -42)
+  const info2 = "Device X\n\tRSSI: -55 dBm\n"
+  assert.equal(Model.parseRssiFromBluetoothctlInfo(info2), -55)
+  assert.equal(Model.parseRssiFromBluetoothctlInfo("no rssi here"), null)
+  assert.equal(Model.parseRssiFromBluetoothctlInfo(null), null)
+})
+
+test("formatSignal formats rssi or returns empty", () => {
+  assert.equal(Model.formatSignal(-42), "-42 dBm")
+  assert.equal(Model.formatSignal(null), "")
+  assert.equal(Model.formatSignal(undefined), "")
+})
+
 test("bluetoothSinkMatches finds the matching pipewire sink", () => {
   const sink = {
     isSink: true,

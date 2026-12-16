@@ -318,6 +318,21 @@ function nodeText(node) {
   ].join(" ").toLowerCase()
 }
 
+function parseRssiFromBluetoothctlInfo(raw) {
+  var text = String(raw || "")
+  var m = text.match(/RSSI:\s*(-?\d+)/i)
+  if (!m) return null
+  var n = Number(m[1])
+  return isFinite(n) ? n : null
+}
+
+function formatSignal(rssi) {
+  if (rssi === null || rssi === undefined) return ""
+  var n = Number(rssi)
+  if (!isFinite(n)) return ""
+  return Math.round(n) + " dBm"
+}
+
 function bluetoothSinkMatches(node, device) {
   if (!node || !node.isSink || node.isStream || !device) return false
 
@@ -388,6 +403,8 @@ if (typeof module !== "undefined") {
     bluetoothSinkMatches: bluetoothSinkMatches,
     isAudioDevice: isAudioDevice,
     hasConnectedAudio: hasConnectedAudio,
-    audioCodecForDevice: audioCodecForDevice
+    audioCodecForDevice: audioCodecForDevice,
+    parseRssiFromBluetoothctlInfo: parseRssiFromBluetoothctlInfo,
+    formatSignal: formatSignal
   }
 }
