@@ -15,8 +15,8 @@ import "Model.js" as Model
 // for the exit status and shows what failed and how to fix it.
 Panel {
   id: root
-  moduleName: "dente-azul"
-  ipcTarget: "dente-azul"
+  moduleName: "io.github.machadoah.dente-azul"
+  ipcTarget: "io.github.machadoah.dente-azul"
 
   readonly property string pluginDir: decodeURIComponent(String(Qt.resolvedUrl(".")).replace(/^file:\/\//, "")).replace(/\/$/, "")
 

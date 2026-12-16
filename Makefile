@@ -1,4 +1,4 @@
-PLUGIN_DIR ?= $(HOME)/.config/omarchy/plugins/dente-azul
+PLUGIN_DIR ?= $(HOME)/.config/omarchy/plugins/io.github.machadoah.dente-azul
 
 .PHONY: install test
 
