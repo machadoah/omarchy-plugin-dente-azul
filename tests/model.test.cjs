@@ -187,6 +187,19 @@ test("hasConnectedAudio is true if any connected device is audio", () => {
   assert.equal(Model.hasConnectedAudio([{ address: "99:99:99:99:99:99", connected: true }], [sink]), false)
 })
 
+test("audioCodecForDevice returns codec from sink properties", () => {
+  const sink = { isSink: true, isStream: false, ready: true, name: "x", properties: { "api.bluez5.address": "AA:BB:CC:DD:EE:01", "media.codec": "aac" } }
+  assert.equal(Model.audioCodecForDevice({ address: "AA:BB:CC:DD:EE:01" }, [sink]), "aac")
+  const sink2 = { isSink: true, isStream: false, ready: true, name: "y", properties: { "api.bluez5.address": "AA:BB:CC:DD:EE:01", "bluez5.codec": "SBC" } }
+  assert.equal(Model.audioCodecForDevice({ address: "AA:BB:CC:DD:EE:01" }, [sink2]), "SBC")
+})
+
+test("audioCodecForDevice returns empty when no codec property", () => {
+  const sink = { isSink: true, isStream: false, ready: true, name: "x", properties: { "api.bluez5.address": "AA:BB:CC:DD:EE:01" } }
+  assert.equal(Model.audioCodecForDevice({ address: "AA:BB:CC:DD:EE:01" }, [sink]), "")
+  assert.equal(Model.audioCodecForDevice({ address: "11:22:33:44:55:66" }, [sink]), "")
+})
+
 test("bluetoothSinkMatches finds the matching pipewire sink", () => {
   const sink = {
     isSink: true,

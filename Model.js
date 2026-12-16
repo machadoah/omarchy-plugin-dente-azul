@@ -329,6 +329,19 @@ function bluetoothSinkMatches(node, device) {
   return label !== "" && text.indexOf(label) !== -1
 }
 
+function audioCodecForDevice(device, nodes) {
+  var list = toArray(nodes)
+  for (var i = 0; i < list.length; i++) {
+    var node = list[i]
+    if (!bluetoothSinkMatches(node, device)) continue
+    var props = nodeProps(node)
+    var codec = props["media.codec"] || props["bluez5.codec"] || props["bluez.codec"] || ""
+    codec = String(codec).trim()
+    if (codec !== "") return codec
+  }
+  return ""
+}
+
 function isAudioDevice(device, nodes) {
   if (!device || !device.connected) return false
   var list = toArray(nodes)
@@ -374,6 +387,7 @@ if (typeof module !== "undefined") {
     nodeText: nodeText,
     bluetoothSinkMatches: bluetoothSinkMatches,
     isAudioDevice: isAudioDevice,
-    hasConnectedAudio: hasConnectedAudio
+    hasConnectedAudio: hasConnectedAudio,
+    audioCodecForDevice: audioCodecForDevice
   }
 }
