@@ -350,7 +350,7 @@ function audioCodecForDevice(device, nodes) {
     var node = list[i]
     if (!bluetoothSinkMatches(node, device)) continue
     var props = nodeProps(node)
-    var codec = props["media.codec"] || props["bluez5.codec"] || props["bluez.codec"] || ""
+    var codec = props["api.bluez5.codec"] || props["media.codec"] || props["bluez5.codec"] || props["bluez.codec"] || ""
     codec = String(codec).trim()
     if (codec !== "") return codec
   }
