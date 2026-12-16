@@ -56,6 +56,9 @@ Panel {
   readonly property var knownRows: Model.rows(knownDevices)
   readonly property var discoveredRows: Model.rows(discoveredDevices)
 
+  readonly property var pipewireNodes: Pipewire.nodes ? Pipewire.nodes.values : []
+  readonly property bool audioConnected: Model.hasConnectedAudio(connectedDevices, pipewireNodes)
+
   // Address -> "connecting" | "pairing" | "disconnecting" | "forgetting".
   property var pendingActions: ({})
   // Live recovery queue shown while the adapter is being restarted and its
@@ -555,6 +558,12 @@ Panel {
     return null
   }
 
+  onAudioConnectedChanged: {
+    if (audioConnected && adapter !== null && adapter.discovering && owesDiscoveryStop) {
+      adapter.discovering = false
+    }
+  }
+
   onOpenedChanged: {
     if (opened) {
       if (adapter !== null && adapter.discovering) owesDiscoveryStop = true
@@ -582,7 +591,7 @@ Panel {
     interval: 1000
     repeat: true
     triggeredOnStart: true
-    running: root.opened && root.adapter !== null && root.adapter.enabled && !root.adapter.discovering
+    running: root.opened && root.adapter !== null && root.adapter.enabled && !root.adapter.discovering && !root.audioConnected
     onTriggered: {
       root.owesDiscoveryStop = true
       root.adapter.discovering = true
