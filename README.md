@@ -98,7 +98,7 @@ omarchy plugin add https://github.com/machadoah/omarchy-plugin-dente-azul.git --
 O plugin entra na barra; se quiser garantir a posição:
 
 ```bash
-omarchy bar put io.github.machadoah.dente-azul --section right
+omarchy bar put io.github.machadoah.omarchy-plugin-dente-azul --section right
 ```
 
 O Omarchy já traz um widget de Bluetooth padrão (`omarchy.bluetooth`). Para
@@ -116,8 +116,8 @@ symlinks dentro da pasta de plugins, então o `make install` copia os arquivos):
 ```bash
 cd ~/Projects/omarchy-plugin-dente-azul
 make install
-omarchy plugin enable io.github.machadoah.dente-azul
-omarchy bar put io.github.machadoah.dente-azul --section right
+omarchy plugin enable io.github.machadoah.omarchy-plugin-dente-azul
+omarchy bar put io.github.machadoah.omarchy-plugin-dente-azul --section right
 ```
 
 Se o plugin não aparecer, recarregue os plugins:
@@ -146,11 +146,11 @@ O plugin não instala pacotes, não baixa código remoto e não usa `sudo`/`pkex
 ## Remoção
 
 ```bash
-omarchy plugin remove io.github.machadoah.dente-azul --yes
+omarchy plugin remove io.github.machadoah.omarchy-plugin-dente-azul --yes
 ```
 
 Se o plugin foi instalado localmente via `make install`, a cópia em
-`~/.config/omarchy/plugins/io.github.machadoah.dente-azul` é removida pelo comando acima. Para
+`~/.config/omarchy/plugins/io.github.machadoah.omarchy-plugin-dente-azul` é removida pelo comando acima. Para
 apagar também o log da última recuperação e voltar ao widget Bluetooth padrão:
 
 ```bash
@@ -178,7 +178,7 @@ make test
 ## Estrutura
 
 ```
-manifest.json       manifesto do plugin (id: io.github.machadoah.dente-azul)
+manifest.json       manifesto do plugin (id: io.github.machadoah.omarchy-plugin-dente-azul)
 Panel.qml           widget da barra + painel
 Model.js            funções puras de classificação, erros e resultado da recuperação
 recover.py          reinicia o adaptador e reconecta os dispositivos que estavam conectados
