@@ -133,6 +133,31 @@ versão antiga (o hot reload pode manter o QML em cache), reinicie o shell:
 omarchy restart shell
 ```
 
+## Dependências
+
+- **Omarchy Quattro** (shell Quickshell e módulos `qs.Ui` / `qs.Commons`, já incluídos).
+- `omarchy-bluetooth` (CLI do Omarchy) e `bluetoothctl` (pacote `bluez-utils`).
+- `python3` com apenas a biblioteca padrão (usado por `recover.py`).
+- `omarchy-audio-output-set-default` (incluído no Omarchy) para a troca automática
+  da saída de áudio ao conectar um fone.
+
+O plugin não instala pacotes, não baixa código remoto e não usa `sudo`/`pkexec`.
+
+## Remoção
+
+```bash
+omarchy plugin remove dente-azul --yes
+```
+
+Se o plugin foi instalado localmente via `make install`, a cópia em
+`~/.config/omarchy/plugins/dente-azul` é removida pelo comando acima. Para
+apagar também o log da última recuperação e voltar ao widget Bluetooth padrão:
+
+```bash
+rm -rf ~/.local/state/dente-azul
+omarchy plugin enable omarchy.bluetooth
+```
+
 ## Uso
 
 - Clique esquerdo no ícone da barra: abre/fecha o painel.
