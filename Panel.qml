@@ -59,6 +59,8 @@ Panel {
   readonly property var pipewireNodes: Pipewire.nodes ? Pipewire.nodes.values : []
   readonly property bool audioConnected: Model.hasConnectedAudio(connectedDevices, pipewireNodes)
 
+  property var rssiCache: ({})
+
   // Address -> "connecting" | "pairing" | "disconnecting" | "forgetting".
   property var pendingActions: ({})
   // Live recovery queue shown while the adapter is being restarted and its
@@ -166,6 +168,21 @@ Panel {
   function displayName(dev) {
     if (!dev) return ""
     return Model.deviceLabel(dev) || String(dev.address || "")
+  }
+
+  function deviceInfoText(address) {
+    var dev = null
+    for (var i = 0; i < connectedDevices.length; i++) {
+      if (String(connectedDevices[i].address || "").toLowerCase() === String(address || "").toLowerCase()) { dev = connectedDevices[i]; break }
+    }
+    if (!dev) return ""
+    var parts = []
+    var codec = Model.audioCodecForDevice(dev, pipewireNodes)
+    if (codec !== "") parts.push(root.tr.t("device.codec").arg(codec))
+    var rssi = rssiCache[String(address || "").toLowerCase()]
+    var signal = Model.formatSignal(rssi)
+    if (signal !== "") parts.push(root.tr.t("device.signal").arg(signal))
+    return parts.join(" · ")
   }
 
   function setFeedback(kind, text, hint) {
@@ -800,6 +817,48 @@ Panel {
       } else {
         var failure = root.failureText("verb." + (direction === "off" ? "off" : "on"), String(powerStderr.text || powerStdout.text || ""))
         root.setFeedback("error", failure.text, failure.hint)
+      }
+    }
+  }
+
+  Process {
+    id: rssiProcess
+    property string targetAddress: ""
+    stdout: StdioCollector { id: rssiStdout; waitForEnd: true }
+    stderr: StdioCollector { id: rssiStderr; waitForEnd: true }
+    onExited: function(exitCode) {
+      var addr = rssiProcess.targetAddress
+      rssiProcess.targetAddress = ""
+      if (addr === "") return
+      var rssi = Model.parseRssiFromBluetoothctlInfo(String(rssiStdout.text || ""))
+      var next = Object.assign({}, root.rssiCache)
+      next[String(addr).toLowerCase()] = rssi
+      root.rssiCache = next
+    }
+  }
+
+  function collectRssi(address) {
+    if (!address || rssiProcess.running) return
+    rssiProcess.targetAddress = address
+    rssiProcess.command = ["bluetoothctl", "info", String(address)]
+    rssiProcess.running = true
+  }
+
+  Timer {
+    id: rssiTimer
+    interval: 5000
+    repeat: true
+    running: root.opened
+    onTriggered: {
+      for (var i = 0; i < root.connectedDevices.length; i++) {
+        root.collectRssi(root.connectedDevices[i].address)
+      }
+    }
+    onRunningChanged: {
+      if (running) {
+        for (var j = 0; j < root.connectedDevices.length; j++) {
+          root.collectRssi(root.connectedDevices[j].address)
+        }
       }
     }
   }
@@ -1447,6 +1506,17 @@ Panel {
           textFormat: Text.PlainText
           visible: row.statusText !== ""
           text: row.statusText
+          color: row.statusColor
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          width: parent.width
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          visible: row.isConnected && root.deviceInfoText(row.address) !== ""
+          text: root.deviceInfoText(row.address)
           color: row.statusColor
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.caption

@@ -99,5 +99,7 @@
   "phrase.5": "Domando rádios",
   "phrase.6": "Invocando caixas de som",
   "phrase.7": "Laçando codecs",
-  "phrase.8": "Polindo pacotes"
+  "phrase.8": "Polindo pacotes",
+  "device.codec": "Codec: %1",
+  "device.signal": "Sinal: %1"
 }

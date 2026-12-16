@@ -99,5 +99,7 @@
   "phrase.5": "Taming radios",
   "phrase.6": "Summoning speakers",
   "phrase.7": "Wrangling codecs",
-  "phrase.8": "Polishing packets"
+  "phrase.8": "Polishing packets",
+  "device.codec": "Codec: %1",
+  "device.signal": "Signal: %1"
 }
