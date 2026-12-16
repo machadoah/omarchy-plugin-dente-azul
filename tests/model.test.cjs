@@ -171,6 +171,22 @@ test("parseRecoveryEvent rejects malformed input and caps queue size", () => {
   assert.equal(Model.parseRecoveryEvent(JSON.stringify({ event: "queue", items: many })).items.length, 32)
 })
 
+test("isAudioDevice is true when a pipewire sink matches the device", () => {
+  const sink = { isSink: true, isStream: false, ready: true, name: "bluez_output.aa_bb", properties: { "api.bluez5.address": "AA:BB:CC:DD:EE:01" } }
+  assert.equal(Model.isAudioDevice({ address: "AA:BB:CC:DD:EE:01", connected: true }, [sink]), true)
+  assert.equal(Model.isAudioDevice({ address: "11:22:33:44:55:66", connected: true }, [sink]), false)
+})
+
+test("hasConnectedAudio is true if any connected device is audio", () => {
+  const sink = { isSink: true, isStream: false, ready: true, name: "bluez_output.aa_bb", properties: { "api.bluez5.address": "AA:BB:CC:DD:EE:01" } }
+  const devices = [
+    { address: "AA:BB:CC:DD:EE:01", connected: true },
+    { address: "99:99:99:99:99:99", connected: false }
+  ]
+  assert.equal(Model.hasConnectedAudio(devices, [sink]), true)
+  assert.equal(Model.hasConnectedAudio([{ address: "99:99:99:99:99:99", connected: true }], [sink]), false)
+})
+
 test("bluetoothSinkMatches finds the matching pipewire sink", () => {
   const sink = {
     isSink: true,
